@@ -1,0 +1,25 @@
+[versions]
+agp = "8.13.2"
+kotlin = "2.2.21"
+phone = "9.0.46"
+geocoder = "3.46"
+carrier = "2.46"
+
+[libraries]
+phone = { module = "com.googlecode.libphonenumber:libphonenumber", version.ref = "phone" }
+geocoder = { module = "com.googlecode.libphonenumber:geocoder", version.ref = "geocoder" }
+carrier = { module = "com.googlecode.libphonenumber:carrier", version.ref = "carrier" }
+compose-bom = { module = "androidx.compose:compose-bom", version = "2025.11.01" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-icons = { module = "androidx.compose.material:material-icons-core" }
+compose-test = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+activity-compose = { module = "androidx.activity:activity-compose", version = "1.12.4" }
+robolectric = { module = "org.robolectric:robolectric", version = "4.18.1" }
+junit = { module = "junit:junit", version = "4.13.2" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

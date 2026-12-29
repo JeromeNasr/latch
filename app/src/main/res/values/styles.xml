@@ -1,0 +1,9 @@
+<resources>
+    <color name="window">#EDF1F2</color>
+    <color name="petrol">#0F4C5C</color>
+    <style name="Latch" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

@@ -1,0 +1,119 @@
+package app.latch
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.Modifier
+import app.latch.data.ListKind
+import app.latch.engine.ListParser
+import app.latch.ui.*
+import kotlin.concurrent.thread
+
+class MainActivity : ComponentActivity() {
+    private val incoming = mutableStateOf<Intent?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (savedInstanceState == null) incoming.value = intent
+        setContent {
+            val tick by latch.changes.collectAsState()
+            LatchTheme(remember(tick) { latch.prefs.theme }) { Root(incoming.value, { incoming.value = null }, ::import) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); incoming.value = intent }
+    override fun onResume() { super.onResume(); latch.changed() }
+
+    private fun import(uri: Uri, kind: ListKind) {
+        toast("Importing…")
+        val app = latch
+        thread {
+            val message = try {
+                val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+                    ?.substringBeforeLast('.')?.take(60) ?: "Imported list"
+                val r = contentResolver.openInputStream(uri)!!.bufferedReader().use { ListParser(app.numbers).parse(it) }
+                if (r.entries.isEmpty() && r.prefixes.isEmpty()) "No phone numbers found in that file"
+                else {
+                    app.db.importList(name, kind, r)
+                    "Added ${plural(r.entries.size, "number")}" + (if (kind == ListKind.SPAM && r.prefixes.isNotEmpty()) " and ${plural(r.prefixes.size, "pattern")}" else "") + " from $name"
+                }
+            } catch (e: Exception) { "That file could not be read" }
+            app.changed()
+            runOnUiThread { app.toast(message) }
+        }
+    }
+}
+
+private class Tab(val route: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+private val tabs = listOf(Tab("calls", "Calls", Icons.Filled.Call), Tab("keypad", "Keypad", KeypadIcon), Tab("texts", "Texts", Icons.Filled.Email), Tab("protection", "Protection", Icons.Filled.Lock))
+
+@Composable
+fun Root(intent: Intent?, consumed: () -> Unit, import: (Uri, ListKind) -> Unit, start: String = "calls") {
+    val app = androidx.compose.ui.platform.LocalContext.current.latch
+    val stack = rememberSaveable(saver = listSaver<SnapshotStateList<String>, String>({ it.toList() }, { mutableStateListOf<String>().apply { addAll(it) } })) {
+        mutableStateListOf(if (app.prefs.setupDone) start else "welcome")
+    }
+    var offered by remember { mutableStateOf<Uri?>(null) }
+    LaunchedEffect(intent) {
+        val i = intent ?: return@LaunchedEffect
+        i.getStringExtra("number")?.let { if (app.prefs.setupDone && it.isNotEmpty()) stack.add("number:$it") }
+        @Suppress("DEPRECATION")
+        offered = if (i.action == Intent.ACTION_VIEW) i.data else if (i.action == Intent.ACTION_SEND) i.getParcelableExtra(Intent.EXTRA_STREAM) else null
+        consumed()
+    }
+    val route = stack.last()
+    val go: (String) -> Unit = { if (!it.endsWith(":") && !it.endsWith(":null") && stack.last() != it) stack.add(it) }
+    val holder = rememberSaveableStateHolder()
+    // Forget what was typed on a page once it is left, so a form never reopens with the last entry.
+    val back: () -> Unit = { if (stack.size > 1) holder.removeState(stack.removeAt(stack.lastIndex)) }
+    BackHandler(stack.size > 1, back)
+
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            holder.SaveableStateProvider(route) {
+                val arg = route.substringAfter(':')
+                when (route.substringBefore(':')) {
+                    "welcome" -> SetupScreen(true) { app.prefs.setupDone = true; stack[0] = "calls"; app.changed() }
+                    "calls" -> CallsScreen(go)
+                    "keypad" -> KeypadScreen(go)
+                    "texts" -> TextsScreen(go)
+                    "protection" -> ProtectionScreen(go)
+                    "number" -> NumberScreen(arg, back, go)
+                    "edit" -> EditScreen(arg, back)
+                    "newrule" -> NewRuleScreen(back)
+                    "newblock" -> BlockNumberScreen(back)
+                    "thread" -> ThreadScreen(arg, back, go)
+                    "rules" -> RulesScreen(back, go)
+                    "people" -> PeopleScreen(back, go)
+                    "lists" -> ListsScreen(back, import)
+                    "settings" -> SettingsScreen(back, go)
+                    "setup" -> SetupScreen(false, back)
+                    "fake" -> FakeCallSetup(back)
+                }
+            }
+        }
+        if (tabs.any { it.route == route }) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            tabs.forEach { t -> NavigationBarItem(route == t.route, { stack.clear(); stack.add("calls"); if (t.route != "calls") stack.add(t.route) }, { Icon(t.icon, null) }, label = { Text(t.title) }, colors = NavigationBarItemDefaults.colors(selectedTextColor = MaterialTheme.colorScheme.primary)) }
+        } else Spacer(Modifier.navigationBarsPadding())
+    }
+    offered?.let { uri ->
+        AlertDialog({ offered = null }, title = { Text("Import this file?") }, text = { Text("Choose what the numbers in it are. Spam numbers are blocked according to your Protection settings. Names are shown when those numbers call.") },
+            confirmButton = { TextButton({ import(uri, ListKind.SPAM); offered = null }) { Text("Spam numbers") } },
+            dismissButton = { TextButton({ import(uri, ListKind.NAMES); offered = null }) { Text("Names") } })
+    }
+}
