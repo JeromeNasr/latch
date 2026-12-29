@@ -11,6 +11,10 @@ class NumbersTest {
     }
     @Test fun `short codes survive`() { assertEquals("611", fr.key("611")); assertEquals("36105", fr.key("36105")) }
     @Test fun `blank and letters only are null`() { assertNull(fr.parse("")); assertNull(fr.parse(null)); assertNull(fr.parse("AMAZON")) }
+    @Test fun `foreign number without plus is understood`() {
+        val n = Numbers("US").parse("442079460123")!!; assertEquals("+442079460123", n.key); assertTrue(n.valid); assertEquals("GB", n.region)
+        assertEquals("+16502530000", Numbers("US").key("6502530000")); assertEquals("+33612345678", fr.key("33612345678")); assertFalse(Numbers("US").parse("1234567890")!!.valid)
+    }
     @Test fun `impossible number is flagged`() { assertFalse(Numbers("US").parse("+1 123 456 7890")!!.valid) }
     @Test fun `place comes from offline tables`() {
         val n = Numbers("US"); val d = n.describe(n.parse("+16502530000")!!, Locale.US)

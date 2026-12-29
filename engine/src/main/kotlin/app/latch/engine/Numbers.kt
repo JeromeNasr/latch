@@ -34,7 +34,11 @@ class Numbers(homeRegion: String) {
         if (digits.isEmpty()) return null
         if (digits.length <= 6 && !raw.trim().startsWith("+")) return CallerNumber(digits, null, true, digits)
         return try {
-            val p = util.parse(raw, region)
+            var p = util.parse(raw, region)
+            // Some carriers deliver foreign numbers without the "+". Try that reading before calling a number fake.
+            if (!util.isValidNumber(p) && digits.length >= 10 && digits[0] != '0' && '+' !in raw) {
+                try { util.parse("+$digits", null).takeIf(util::isValidNumber)?.let { p = it } } catch (_: NumberParseException) {}
+            }
             val key = util.format(p, PhoneNumberFormat.E164)
             val valid = util.isValidNumber(p)
             val where = util.getRegionCodeForNumber(p) ?: util.getRegionCodeForCountryCode(p.countryCode).takeIf { it != "ZZ" && it != "001" }

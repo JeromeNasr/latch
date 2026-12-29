@@ -181,6 +181,15 @@ class LogicTest {
     @Test fun `a broken database still lets calls ring`() {
         app.db.writableDatabase.execSQL("DROP TABLE people"); assertEquals("ring", ring(SPAMMER))
     }
+    @Test fun `opening a file imports it and blocks its numbers`() {
+        app.db.lists().forEach { app.db.deleteList(it.id) }
+        val uri = Uri.parse("content://downloads/spam.csv")
+        shadowOf(app.contentResolver).registerInputStream(uri, "number,label,count\n$SPAMMER,Warranty robocall,14\n".byteInputStream())
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        MainActivity::class.java.getDeclaredMethod("import", Uri::class.java, ListKind::class.java).apply { isAccessible = true }.invoke(activity, uri, ListKind.SPAM)
+        repeat(50) { if (app.db.lists().isEmpty()) java.lang.Thread.sleep(50) }
+        assertEquals(1, app.db.lists().single().count); assertEquals("block", ring("8005550199"))
+    }
     @Test fun `app has no network permission`() {
         val p = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions!!.toList()
         assertFalse(p.toString(), INTERNET in p); assertFalse(ACCESS_NETWORK_STATE in p)

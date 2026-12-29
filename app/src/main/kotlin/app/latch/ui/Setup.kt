@@ -56,7 +56,7 @@ fun SetupScreen(first: Boolean, done: () -> Unit) {
                 }
             }
         }
-        if (first) Button(done, Modifier.fillMaxWidth().padding(16.dp, 8.dp).navigationBarsPadding().height(52.dp)) { Text("Start using Latch") }
+        if (first) Button(done, Modifier.fillMaxWidth().padding(16.dp, 8.dp).height(52.dp)) { Text("Start using Latch") }
     }
 }
 

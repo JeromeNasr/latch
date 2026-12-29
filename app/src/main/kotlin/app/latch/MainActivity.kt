@@ -1,13 +1,22 @@
 package app.latch
 
+import android.Manifest.permission.READ_CALL_LOG
+import android.Manifest.permission.READ_SMS
 import android.content.Intent
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.CallLog
+import android.provider.Telephony
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -19,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import app.latch.data.ListKind
+import app.latch.data.has
 import app.latch.engine.ListParser
 import app.latch.ui.*
 import kotlin.concurrent.thread
@@ -32,12 +42,29 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) incoming.value = intent
         setContent {
             val tick by latch.changes.collectAsState()
-            LatchTheme(remember(tick) { latch.prefs.theme }) { Root(incoming.value, { incoming.value = null }, ::import) }
+            val theme = remember(tick) { latch.prefs.theme }
+            val dark = theme == 2 || (theme == 0 && isSystemInDarkTheme())
+            LaunchedEffect(dark) {
+                val bars = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x66000000)
+                enableEdgeToEdge(bars, bars)
+            }
+            LatchTheme(theme) { Root(incoming.value, { incoming.value = null }, ::import) }
         }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); incoming.value = intent }
-    override fun onResume() { super.onResume(); latch.changed() }
+    /** Keeps the open screen current when a call ends or a text arrives. */
+    private val watcher = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) = latch.changed()
+    }
+    override fun onResume() {
+        super.onResume()
+        // Registered here rather than once, because the permissions may only just have been granted.
+        if (has(READ_CALL_LOG)) contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, watcher)
+        if (has(READ_SMS)) contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, watcher)
+        latch.changed()
+    }
+    override fun onPause() { contentResolver.unregisterContentObserver(watcher); super.onPause() }
 
     private fun import(uri: Uri, kind: ListKind) {
         toast("Importing…")
@@ -52,7 +79,7 @@ class MainActivity : ComponentActivity() {
                     app.db.importList(name, kind, r)
                     "Added ${plural(r.entries.size, "number")}" + (if (kind == ListKind.SPAM && r.prefixes.isNotEmpty()) " and ${plural(r.prefixes.size, "pattern")}" else "") + " from $name"
                 }
-            } catch (e: Exception) { "That file could not be read" }
+            } catch (e: Exception) { android.util.Log.w("Latch", "Import failed", e); "That file could not be read" }
             app.changed()
             runOnUiThread { app.toast(message) }
         }

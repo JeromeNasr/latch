@@ -1,6 +1,6 @@
 package app.latch.engine
 
-enum class SmsKind(val title: String) { PERSONAL("Personal"), CODE("Codes"), MONEY("Bills"), PROMO("Promos"), SPAM("Spam") }
+enum class SmsKind(val title: String) { PERSONAL("Personal"), SPAM("Spam"), CODE("Codes"), MONEY("Bills"), PROMO("Promos") }
 
 data class SmsVerdict(val kind: SmsKind, val reasons: List<String> = emptyList(), val code: String? = null)
 
