@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private class Tab(val route: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
-private val tabs = listOf(Tab("calls", "Calls", Icons.Filled.Call), Tab("keypad", "Keypad", KeypadIcon), Tab("texts", "Texts", Icons.Filled.Email), Tab("protection", "Protection", Icons.Filled.Lock))
+private val allTabs = listOf(Tab("calls", "Calls", Icons.Filled.Call), Tab("keypad", "Keypad", KeypadIcon), Tab("texts", "Texts", Icons.Filled.Email), Tab("protection", "Protection", Icons.Filled.Lock))
 
 @Composable
 fun Root(intent: Intent?, consumed: () -> Unit, import: (Uri, ListKind) -> Unit, start: String = "calls") {
@@ -110,6 +110,7 @@ fun Root(intent: Intent?, consumed: () -> Unit, import: (Uri, ListKind) -> Unit,
     val back: () -> Unit = { if (stack.size > 1) holder.removeState(stack.removeAt(stack.lastIndex)) }
     BackHandler(stack.size > 1, back)
 
+    val tabs = if (app.readsTexts) allTabs else allTabs.filter { it.route != "texts" }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             holder.SaveableStateProvider(route) {

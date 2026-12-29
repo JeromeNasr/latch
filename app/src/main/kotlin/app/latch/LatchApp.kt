@@ -46,3 +46,6 @@ class LatchApp : Application() {
 }
 
 val Context.latch get() = applicationContext as LatchApp
+
+/** False in the calls-only build, which never asks for access to texts. */
+val Context.readsTexts get() = resources.getBoolean(R.bool.reads_texts)

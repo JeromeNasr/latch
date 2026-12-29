@@ -21,6 +21,12 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
+    // Play Protect can refuse apps from outside the Play Store that ask to read texts, so there is a build that never asks.
+    flavorDimensions += "texts"
+    productFlavors {
+        create("calls") { dimension = "texts"; versionNameSuffix = "-calls" }
+        create("full") { dimension = "texts" }
+    }
     signingConfigs {
         if (signing.isNotEmpty()) create("release") {
             storeFile = rootProject.file("keystore/latch.jks")

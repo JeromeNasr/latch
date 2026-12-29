@@ -22,6 +22,7 @@ import app.latch.data.*
 import app.latch.engine.*
 import app.latch.ui.*
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -194,6 +195,11 @@ class LogicTest {
         val p = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions!!.toList()
         assertFalse(p.toString(), INTERNET in p); assertFalse(ACCESS_NETWORK_STATE in p)
     }
+    @Test fun `only the full build touches texts`() {
+        val info = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS or android.content.pm.PackageManager.GET_RECEIVERS)
+        assertEquals(app.readsTexts, info.requestedPermissions!!.any { "SMS" in it })
+        assertEquals(app.readsTexts, info.receivers!!.any { it.name.endsWith("SmsReceiver") })
+    }
 }
 
 private const val SCREEN = "w400dp-h860dp-xhdpi"
@@ -234,6 +240,7 @@ class ScreenTest : ScreenBase() {
         ui.onNodeWithContentDescription("Delete").performClick(); wait("629")
     }
     @Test fun `texts and thread`() {
+        assumeTrue(app.readsTexts)
         start(); wait("Maya"); ui.onNodeWithText("Texts").performClick(); wait("Running ten"); ui.onNodeWithText("Spam", substring = true).performScrollTo().performClick(); wait("unusual web"); shot("texts")
         ui.onNodeWithText("unusual web", substring = true).performClick(); wait("Looks like a scam"); shot("thread")
     }
@@ -261,6 +268,12 @@ class MoreScreensTest : ScreenBase() {
     @Test fun `settings, fake call and setup`() {
         start(); wait("Maya"); ui.onNodeWithContentDescription("Settings").performClick(); wait("Show who is calling"); shot("settings")
         ui.onNodeWithText("Permissions").performScrollTo().performClick(); wait("Restricted setting"); shot("setup")
+    }
+    @Test fun `calls-only build never mentions texts`() {
+        assumeTrue(!app.readsTexts)
+        start(); wait("Maya"); ui.onNodeWithText("Texts").assertDoesNotExist(); shot("calls_only")
+        ui.onNodeWithContentDescription("Settings").performClick(); wait("Show who is calling"); ui.onNodeWithText("Warn about scam texts").assertDoesNotExist()
+        ui.onNodeWithText("Permissions").performScrollTo().performClick(); wait("Restricted setting"); ui.onNodeWithText("Texts (optional)").assertDoesNotExist(); shot("calls_only_setup")
     }
     @Test fun `first start`() { app.prefs.setupDone = false; start(); wait("Start using Latch"); shot("welcome"); ui.onNodeWithText("Start using Latch").performClick(); wait("Maya Okafor") }
     @Test fun `fake call answers`() { ui.setContent { FakeCallScreen("Home", {}, {}) }; shot("fake"); ui.onNodeWithContentDescription("Answer").performClick(); wait("0:0") }

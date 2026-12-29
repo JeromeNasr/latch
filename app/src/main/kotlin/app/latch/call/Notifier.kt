@@ -14,16 +14,17 @@ import app.latch.call.ScreeningService.Companion.headline
 import app.latch.data.Caller
 import app.latch.data.has
 import app.latch.engine.Action
+import app.latch.readsTexts
 
 object Notifier {
     private const val INCOMING = "incoming"; private const val STOPPED = "stopped"; private const val AFTER = "after"
     private const val TEXTS = "texts"; const val FAKE = "fake"
 
-    fun createChannels(c: Context) = manager(c).createNotificationChannels(listOf(
+    fun createChannels(c: Context) = manager(c).createNotificationChannels(listOfNotNull(
         NotificationChannel(INCOMING, "Who is calling", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(false) },
         NotificationChannel(STOPPED, "Stopped calls", NotificationManager.IMPORTANCE_LOW),
         NotificationChannel(AFTER, "After an unknown call", NotificationManager.IMPORTANCE_LOW),
-        NotificationChannel(TEXTS, "Scam text warnings", NotificationManager.IMPORTANCE_HIGH),
+        if (c.readsTexts) NotificationChannel(TEXTS, "Scam text warnings", NotificationManager.IMPORTANCE_HIGH) else null,
         NotificationChannel(FAKE, "Fake call", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) },
     ))
 

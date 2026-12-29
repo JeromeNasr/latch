@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.latch.data.has
 import app.latch.latch
+import app.latch.readsTexts
 
 @Composable
 fun SetupScreen(first: Boolean, done: () -> Unit) {
@@ -45,7 +46,7 @@ fun SetupScreen(first: Boolean, done: () -> Unit) {
                 Step("Contacts and calls", "To recognise people you know, show your call list and notice when a call ends.", calls.all(context::has), "Allow") { ask.launch(calls.toTypedArray()) }
                 Step("Show over other apps", "Puts the caller's details on top of the ringing screen. Find Latch in the list that opens and switch it on.", Settings.canDrawOverlays(context), "Open settings") { open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri)) }
                 if (Build.VERSION.SDK_INT >= 33) Step("Notifications", "Tells you which calls were stopped, so you can undo a mistake.", context.has(POST_NOTIFICATIONS), "Allow") { ask.launch(arrayOf(POST_NOTIFICATIONS)) }
-                Step("Texts (optional)", "Sorts messages and warns about scams. Latch can only read them, never send or delete.", context.has(READ_SMS) && context.has(RECEIVE_SMS), "Allow") { ask.launch(arrayOf(READ_SMS, RECEIVE_SMS)) }
+                if (context.readsTexts) Step("Texts (optional)", "Sorts messages and warns about scams. Latch can only read them, never send or delete.", context.has(READ_SMS) && context.has(RECEIVE_SMS), "Allow") { ask.launch(arrayOf(READ_SMS, RECEIVE_SMS)) }
 
                 Surface(Modifier.fillMaxWidth().padding(16.dp), MaterialTheme.shapes.large, if (refused) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(16.dp)) {

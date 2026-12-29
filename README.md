@@ -6,8 +6,15 @@ A private caller ID, call blocker and scam-text checker for Android 10 and newer
 
 Needs JDK 17+ and the Android SDK (platform 36).
 
-    gradle :engine:test :app:testDebugUnitTest
+    gradle :engine:test :app:testCallsDebugUnitTest :app:testFullDebugUnitTest
     gradle :app:assembleRelease
+
+This makes two versions of the same app:
+
+- `calls`: caller ID and call blocking, with no access to texts. Google Play Protect can refuse apps from outside the Play Store that ask to read texts, so this is the one to try first.
+- `full`: the same, plus text sorting and scam-text warnings.
+
+They share one app ID and signing key, so either can be installed over the other.
 
 The release build is signed when `keystore/latch.jks` and `keystore/signing.properties` exist. Keep both: Android only installs an update over an existing copy when it is signed with the same key.
 

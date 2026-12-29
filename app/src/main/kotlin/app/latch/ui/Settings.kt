@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.latch.call.FakeCall
 import app.latch.latch
+import app.latch.readsTexts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -59,7 +60,7 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
                 SectionTitle("Notifications")
                 ToggleRow("Stopped calls", "A quiet note each time, with a way to undo it", prefs.notifyBlocked, onChange = flip { prefs.notifyBlocked = it })
                 ToggleRow("Ask who an unknown caller was", "After the call ends", prefs.askAfter, onChange = flip { prefs.askAfter = it })
-                ToggleRow("Warn about scam texts", "Checked on this phone", prefs.smsAlerts, onChange = flip { prefs.smsAlerts = it })
+                if (context.readsTexts) ToggleRow("Warn about scam texts", "Checked on this phone", prefs.smsAlerts, onChange = flip { prefs.smsAlerts = it })
                 SectionTitle("Tools")
                 LinkRow("Fake a call", "Make your phone ring when you need an excuse to leave") { go("fake") }
                 SectionTitle("General")
