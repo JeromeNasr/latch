@@ -176,7 +176,7 @@ class LogicTest {
     }
     @Test fun `service answers android`() {
         assertEquals("block", ring(SPAMMER)); assertTrue(notes().toString(), notes().any { it.startsWith("Blocked:") })
-        assertEquals("ring", ring(FRIEND)); assertEquals("ring", ring(STRANGER)); assertEquals(STRANGER, app.prefs.pendingAsk); assertEquals("ring", ring(null))
+        assertEquals("ring", ring(FRIEND)); assertEquals("ring", ring(STRANGER)); assertEquals(if (app.lite) "" else STRANGER, app.prefs.pendingAsk); assertEquals("ring", ring(null))
         app.prefs.policy = Policy(spamAction = Action.SILENCE); assertEquals("silence", ring(SPAMMER))
     }
     @Test fun `a broken database still lets calls ring`() {
@@ -195,6 +195,15 @@ class LogicTest {
         val p = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions!!.toList()
         assertFalse(p.toString(), INTERNET in p); assertFalse(ACCESS_NETWORK_STATE in p)
     }
+    @Test fun `lite asks only for contacts and notifications`() {
+        assumeTrue(app.lite)
+        val p = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions!!.filter { it.startsWith("android.permission.") }
+        assertEquals(setOf(READ_CONTACTS, POST_NOTIFICATIONS), p.toSet() - "android.permission.REORDER_TASKS")
+        shadowOf(app as Application).denyPermissions(READ_CALL_LOG, READ_PHONE_STATE, CALL_PHONE)
+        assertEquals("ring", ring(STRANGER)); assertEquals("block", ring(SPAMMER))
+        assertTrue(notes().toString(), notes().any { "253-0000" in it }); assertTrue(notes().any { it.startsWith("Blocked:") })
+        assertEquals(listOf(SPAMMER to Calls.BLOCKED_TYPE, STRANGER to Calls.INCOMING_TYPE), app.phonebook.calls().map { it.number to it.type })
+    }
     @Test fun `only the full build touches texts`() {
         val info = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS or android.content.pm.PackageManager.GET_RECEIVERS)
         assertEquals(app.readsTexts, info.requestedPermissions!!.any { "SMS" in it })
@@ -207,7 +216,11 @@ private const val SCREEN = "w400dp-h860dp-xhdpi"
 abstract class ScreenBase {
     @get:Rule val ui = createAndroidComposeRule<androidx.activity.ComponentActivity>()
     protected val app get() = RuntimeEnvironment.getApplication() as LatchApp
-    @Before fun setUp() = seed(app)
+    @Before fun setUp() {
+        seed(app)
+        // Lite has no call log to read, so give it calls it checked itself.
+        if (app.lite) listOf(FRIEND to 12, SPAMMER to 55, STRANGER to 90, "+442079460123" to 3000).forEach { (n, minutes) -> app.db.recordSeen(n, System.currentTimeMillis() - minutes * 60_000L, Verdict(Action.ALLOW, Risk.UNKNOWN, "")) }
+    }
 
     protected fun shot(name: String) {
         repeat(6) { ui.waitForIdle(); java.lang.Thread.sleep(40) }
@@ -268,6 +281,14 @@ class MoreScreensTest : ScreenBase() {
     @Test fun `settings, fake call and setup`() {
         start(); wait("Maya"); ui.onNodeWithContentDescription("Settings").performClick(); wait("Show who is calling"); shot("settings")
         ui.onNodeWithText("Permissions").performScrollTo().performClick(); wait("Restricted setting"); shot("setup")
+    }
+    @Test fun `lite offers nothing it cannot do`() {
+        assumeTrue(app.lite)
+        start(); wait("Maya"); ui.onNodeWithText("Missed").assertDoesNotExist(); shot("lite_calls")
+        ui.onNodeWithText("Protection").performClick(); wait("Latched"); ui.onNodeWithText("can't see the calls you make", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Calls").performClick(); wait("Maya"); ui.onNodeWithContentDescription("Settings").performClick(); wait("Show who is calling"); shot("lite_settings")
+        listOf("Fake a call", "Say the caller's name", "Ask who an unknown caller was").forEach { ui.onNodeWithText(it).assertDoesNotExist() }
+        ui.onNodeWithText("Permissions").performScrollTo().performClick(); wait("Restricted setting"); ui.onNodeWithText("Show over other apps").assertDoesNotExist(); shot("lite_setup")
     }
     @Test fun `calls-only build never mentions texts`() {
         assumeTrue(!app.readsTexts)

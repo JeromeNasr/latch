@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import app.latch.data.*
 import app.latch.engine.*
 import app.latch.latch
+import app.latch.lite
 import java.util.Calendar
 
 @Composable
@@ -80,7 +81,7 @@ fun ProtectionScreen(go: (String) -> Unit) {
             SectionTitle("How to stop a call")
             Choice("Hang up", "The phone never rings. Callers may reach voicemail.", p.spamAction == Action.BLOCK, on) { set(p.copy(spamAction = Action.BLOCK)) }
             Choice("Silence", "It rings out quietly and shows as missed.", p.spamAction == Action.SILENCE, on) { set(p.copy(spamAction = Action.SILENCE)) }
-            Text("After you call an emergency number, Latch lets every call through for 24 hours so responders can reach you.", Modifier.padding(16.dp, 20.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (LocalContext.current.lite) "Latch Lite can't see the calls you make. If you call an emergency number, turn blocking off here so responders can reach you." else "After you call an emergency number, Latch lets every call through for 24 hours so responders can reach you.", Modifier.padding(16.dp, 20.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

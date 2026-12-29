@@ -21,11 +21,12 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
-    // Play Protect can refuse apps from outside the Play Store that ask to read texts, so there is a build that never asks.
-    flavorDimensions += "texts"
+    // Play Protect can refuse apps from outside the Play Store that ask for a lot, so there are builds that ask for less.
+    flavorDimensions += "access"
     productFlavors {
-        create("calls") { dimension = "texts"; versionNameSuffix = "-calls" }
-        create("full") { dimension = "texts" }
+        create("lite") { dimension = "access"; versionNameSuffix = "-lite" }
+        create("calls") { dimension = "access"; versionNameSuffix = "-calls" }
+        create("full") { dimension = "access" }
     }
     signingConfigs {
         if (signing.isNotEmpty()) create("release") {

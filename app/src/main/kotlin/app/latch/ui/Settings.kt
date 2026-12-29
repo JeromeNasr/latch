@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.latch.call.FakeCall
 import app.latch.latch
+import app.latch.lite
 import app.latch.readsTexts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -54,15 +55,17 @@ fun SettingsScreen(back: () -> Unit, go: (String) -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
                 fun flip(set: (Boolean) -> Unit): (Boolean) -> Unit = { set(it); app.changed() }
                 SectionTitle("When the phone rings")
-                ToggleRow("Show who is calling", "A card over the call screen", prefs.popup, onChange = flip { prefs.popup = it })
-                ToggleRow("Show the card for contacts too", "Useful for reading your notes about them", prefs.popupContacts, prefs.popup, flip { prefs.popupContacts = it })
-                ToggleRow("Say the caller's name", "Read aloud by your phone, unless it is on silent", prefs.announce, onChange = flip { prefs.announce = it })
+                ToggleRow("Show who is calling", if (context.lite) "A notification while your phone rings" else "A card over the call screen", prefs.popup, onChange = flip { prefs.popup = it })
+                ToggleRow(if (context.lite) "Show it for contacts too" else "Show the card for contacts too", "Useful for reading your notes about them", prefs.popupContacts, prefs.popup, flip { prefs.popupContacts = it })
+                if (!context.lite) ToggleRow("Say the caller's name", "Read aloud by your phone, unless it is on silent", prefs.announce, onChange = flip { prefs.announce = it })
                 SectionTitle("Notifications")
                 ToggleRow("Stopped calls", "A quiet note each time, with a way to undo it", prefs.notifyBlocked, onChange = flip { prefs.notifyBlocked = it })
-                ToggleRow("Ask who an unknown caller was", "After the call ends", prefs.askAfter, onChange = flip { prefs.askAfter = it })
+                if (!context.lite) ToggleRow("Ask who an unknown caller was", "After the call ends", prefs.askAfter, onChange = flip { prefs.askAfter = it })
                 if (context.readsTexts) ToggleRow("Warn about scam texts", "Checked on this phone", prefs.smsAlerts, onChange = flip { prefs.smsAlerts = it })
-                SectionTitle("Tools")
-                LinkRow("Fake a call", "Make your phone ring when you need an excuse to leave") { go("fake") }
+                if (!context.lite) {
+                    SectionTitle("Tools")
+                    LinkRow("Fake a call", "Make your phone ring when you need an excuse to leave") { go("fake") }
+                }
                 SectionTitle("General")
                 LinkRow("Home country", countryName(app.homeRegion()) + if (prefs.region.isEmpty()) ", from your SIM" else "") { choosingCountry = true }
                 listOf("Follow the phone", "Light", "Dark").forEachIndexed { i, t -> Choice(t, if (i == 0) "Light or dark, like the rest of your apps" else "", prefs.theme == i) { prefs.theme = i; app.changed() } }

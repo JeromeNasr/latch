@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.latch.data.has
 import app.latch.latch
+import app.latch.lite
 import app.latch.readsTexts
 
 @Composable
@@ -42,10 +43,10 @@ fun SetupScreen(first: Boolean, done: () -> Unit) {
                     val rm = context.getSystemService(RoleManager::class.java)
                     if (rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) open(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)) else context.toast("This device can't screen calls")
                 }
-                val calls = listOf(READ_CONTACTS, READ_CALL_LOG, READ_PHONE_STATE, CALL_PHONE)
-                Step("Contacts and calls", "To recognise people you know, show your call list and notice when a call ends.", calls.all(context::has), "Allow") { ask.launch(calls.toTypedArray()) }
-                Step("Show over other apps", "Puts the caller's details on top of the ringing screen. Find Latch in the list that opens and switch it on.", Settings.canDrawOverlays(context), "Open settings") { open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri)) }
-                if (Build.VERSION.SDK_INT >= 33) Step("Notifications", "Tells you which calls were stopped, so you can undo a mistake.", context.has(POST_NOTIFICATIONS), "Allow") { ask.launch(arrayOf(POST_NOTIFICATIONS)) }
+                val calls = if (context.lite) listOf(READ_CONTACTS) else listOf(READ_CONTACTS, READ_CALL_LOG, READ_PHONE_STATE, CALL_PHONE)
+                Step(if (context.lite) "Contacts" else "Contacts and calls", if (context.lite) "To recognise people you know." else "To recognise people you know, show your call list and notice when a call ends.", calls.all(context::has), "Allow") { ask.launch(calls.toTypedArray()) }
+                if (!context.lite) Step("Show over other apps", "Puts the caller's details on top of the ringing screen. Find Latch in the list that opens and switch it on.", Settings.canDrawOverlays(context), "Open settings") { open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri)) }
+                if (Build.VERSION.SDK_INT >= 33) Step("Notifications", if (context.lite) "Shows who is calling and which calls were stopped." else "Tells you which calls were stopped, so you can undo a mistake.", context.has(POST_NOTIFICATIONS), "Allow") { ask.launch(arrayOf(POST_NOTIFICATIONS)) }
                 if (context.readsTexts) Step("Texts (optional)", "Sorts messages and warns about scams. Latch can only read them, never send or delete.", context.has(READ_SMS) && context.has(RECEIVE_SMS), "Allow") { ask.launch(arrayOf(READ_SMS, RECEIVE_SMS)) }
 
                 Surface(Modifier.fillMaxWidth().padding(16.dp), MaterialTheme.shapes.large, if (refused) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer) {

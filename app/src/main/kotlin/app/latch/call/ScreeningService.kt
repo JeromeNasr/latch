@@ -11,6 +11,7 @@ import app.latch.data.Caller
 import app.latch.engine.Action
 import app.latch.engine.Risk
 import app.latch.latch
+import app.latch.lite
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -52,9 +53,9 @@ class ScreeningService : CallScreeningService() {
         app.changed()
         val prefs = app.prefs
         if (caller.verdict.action == Action.ALLOW) {
-            prefs.pendingAsk = if (prefs.askAfter && caller.name == null && caller.person == null && caller.number != null) caller.key else ""
+            prefs.pendingAsk = if (!app.lite && prefs.askAfter && caller.name == null && caller.person == null && caller.number != null) caller.key else ""
             if (prefs.popup && (!caller.isContact || prefs.popupContacts)) CallerPopup.show(app, caller)
-            if (prefs.announce) Announcer.announce(app, caller)
+            if (prefs.announce && !app.lite) Announcer.announce(app, caller)
         } else {
             prefs.pendingAsk = ""
             if (prefs.notifyBlocked) Notifier.stopped(app, caller)

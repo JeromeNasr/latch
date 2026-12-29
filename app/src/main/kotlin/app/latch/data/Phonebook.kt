@@ -9,7 +9,9 @@ import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.PhoneLookup
 import android.provider.Telephony.Sms
 import android.telephony.TelephonyManager
+import app.latch.engine.Action
 import app.latch.latch
+import app.latch.lite
 
 fun Context.has(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -36,6 +38,10 @@ class Phonebook(private val context: Context) {
     }
 
     fun calls(limit: Int = 1000, since: Long = 0): List<LoggedCall> {
+        // Lite never opens the call log. It lists the incoming calls it checked itself.
+        if (context.lite) return context.latch.db.seen(limit).filter { it.time >= since }.map {
+            LoggedCall(it.key.ifEmpty { null }, if (it.action == Action.BLOCK) Calls.BLOCKED_TYPE else Calls.INCOMING_TYPE, it.time, 0, null)
+        }
         if (!context.has(READ_CALL_LOG)) return emptyList()
         val cols = arrayOf(Calls.NUMBER, Calls.TYPE, Calls.DATE, Calls.DURATION, Calls.CACHED_NAME, Calls.NUMBER_PRESENTATION)
         return cr.query(Calls.CONTENT_URI, cols, "${Calls.DATE}>=?", arrayOf("$since"), "${Calls.DATE} DESC")?.use { c ->

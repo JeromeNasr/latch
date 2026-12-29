@@ -14,6 +14,7 @@ import app.latch.call.ScreeningService.Companion.headline
 import app.latch.data.Caller
 import app.latch.data.has
 import app.latch.engine.Action
+import app.latch.lite
 import app.latch.readsTexts
 
 object Notifier {
@@ -49,7 +50,10 @@ object Notifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
 
     /** Used when the popup is not allowed to draw over the call screen. */
-    fun incoming(c: Context, caller: Caller) = post(c, "incoming", build(c, INCOMING, caller, caller.title, line(caller))
+    fun incoming(c: Context, caller: Caller) = if (c.lite && caller.name == null && caller.number != null) post(c, caller.key,
+        // Lite can't tell when a call ends, so this one stays and offers what is otherwise asked afterwards.
+        build(c, INCOMING, caller, caller.title, line(caller)).setCategory(Notification.CATEGORY_CALL)
+            .addAction(action(c, "Spam, block it", ActionReceiver.BLOCK, caller.key)).build()) else post(c, "incoming", build(c, INCOMING, caller, caller.title, line(caller))
         .setCategory(Notification.CATEGORY_CALL).setTimeoutAfter(60_000).build())
     fun incomingDone(c: Context) = cancel(c, "incoming")
 

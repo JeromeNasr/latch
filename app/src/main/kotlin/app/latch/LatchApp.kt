@@ -49,3 +49,6 @@ val Context.latch get() = applicationContext as LatchApp
 
 /** False in the calls-only build, which never asks for access to texts. */
 val Context.readsTexts get() = resources.getBoolean(R.bool.reads_texts)
+
+/** True in the build that relies on call screening alone: no call log, phone state, direct calling or drawing over other apps. */
+val Context.lite get() = resources.getBoolean(R.bool.lite)

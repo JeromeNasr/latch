@@ -26,6 +26,7 @@ import app.latch.LatchApp
 import app.latch.data.*
 import app.latch.engine.*
 import app.latch.latch
+import app.latch.lite
 
 class CallItem(val caller: Caller, val type: Int, val time: Long, val count: Int, val stopped: String?)
 
@@ -79,7 +80,7 @@ fun CallsScreen(go: (String) -> Unit) {
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Show.entries.forEach { FilterChip(show == it, { show = it }, { Text(it.title) }) }
+            Show.entries.filter { it != Show.MISSED || !context.lite }.forEach { FilterChip(show == it, { show = it }, { Text(it.title) }) }
         }
         val list = when (show) {
             Show.ALL -> calls
@@ -89,11 +90,11 @@ fun CallsScreen(go: (String) -> Unit) {
         }
         when {
             list == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            show != Show.STOPPED && !context.has(READ_CALL_LOG) -> Empty("Your call list goes here", "Latch needs permission to read the call log. It stays on this phone.", "Finish setup") { go("setup") }
+            show != Show.STOPPED && !context.lite && !context.has(READ_CALL_LOG) -> Empty("Your call list goes here", "Latch needs permission to read the call log. It stays on this phone.", "Finish setup") { go("setup") }
             list.isEmpty() -> when (show) {
                 Show.STOPPED -> Empty("Nothing stopped yet", "Calls that Latch blocks or silences are listed here with the reason, so you can undo a mistake.")
                 Show.UNKNOWN -> Empty("No unknown callers", "Everyone in your call log has a name.")
-                else -> Empty("No calls here", "Calls appear as soon as you make or receive one.")
+                else -> Empty("No calls here", if (context.lite) "Incoming calls appear here once Latch has checked them." else "Calls appear as soon as you make or receive one.")
             }
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(list) { i ->
