@@ -3,20 +3,25 @@ package app.latch.data
 import android.Manifest.permission.*
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.CallLog.Calls
+import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.PhoneLookup
 import android.provider.Telephony.Sms
 import android.telephony.TelephonyManager
 import app.latch.engine.Action
+import app.latch.engine.Numbers
 import app.latch.latch
 import app.latch.lite
 
 fun Context.has(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
 data class Contact(val name: String, val number: String)
-data class LoggedCall(val number: String?, val type: Int, val time: Long, val seconds: Long, val cachedName: String?)
+data class LoggedCall(val number: String?, val type: Int, val time: Long, val seconds: Long, val cachedName: String?, val about: String = "")
 data class Text(val sender: String, val body: String, val time: Long, val incoming: Boolean)
 
 /** Read-only access to the phone's own contacts, call log and messages. Without permission, everything is just empty. */
@@ -30,17 +35,38 @@ class Phonebook(private val context: Context) {
         return cr.query(uri, arrayOf(PhoneLookup.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
     }
 
+    /** Kept until the phone reports a change, because reading and sorting out thousands of contacts is the slowest thing this app does. */
+    @Volatile private var kept: List<Contact>? = null
+    @Volatile private var keptNames: Pair<Numbers, Map<String, String>>? = null
+    private val watcher by lazy {
+        object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { kept = null; keptNames = null; context.latch.changed() }
+        }.also { cr.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, it) }
+    }
+
     fun contacts(): List<Contact> {
         if (!context.has(READ_CONTACTS)) return emptyList()
+        if (runCatching { watcher }.isFailure) return readContacts()
+        return kept ?: readContacts().also { kept = it }
+    }
+
+    private fun readContacts(): List<Contact> {
         return cr.query(Phone.CONTENT_URI, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, Phone.SORT_KEY_PRIMARY)?.use { c ->
             buildList { while (c.moveToNext()) add(Contact(c.getString(0) ?: continue, c.getString(1) ?: continue)) }
         }.orEmpty()
     }
 
-    fun calls(limit: Int = 1000, since: Long = 0): List<LoggedCall> {
-        // Lite never opens the call log. It lists the incoming calls it checked itself.
-        if (context.lite) return context.latch.db.seen(limit).filter { it.time >= since }.map {
-            LoggedCall(it.key.ifEmpty { null }, if (it.action == Action.BLOCK) Calls.BLOCKED_TYPE else Calls.INCOMING_TYPE, it.time, 0, null)
+    fun calls(limit: Int = 1000, since: Long = 0, key: String? = null): List<LoggedCall> {
+        // Lite never opens the call log. It lists the calls Android showed it.
+        if (context.lite) return context.latch.db.seen(limit, since, key).map {
+            val type = when {
+                it.out -> Calls.OUTGOING_TYPE
+                it.action == Action.BLOCK -> Calls.BLOCKED_TYPE
+                it.end == CallEnd.MISSED -> Calls.MISSED_TYPE
+                it.end == CallEnd.DECLINED -> Calls.REJECTED_TYPE
+                else -> Calls.INCOMING_TYPE
+            }
+            LoggedCall(it.key.ifEmpty { null }, type, it.time, 0, null, it.end.about)
         }
         if (!context.has(READ_CALL_LOG)) return emptyList()
         val cols = arrayOf(Calls.NUMBER, Calls.TYPE, Calls.DATE, Calls.DURATION, Calls.CACHED_NAME, Calls.NUMBER_PRESENTATION)
@@ -54,10 +80,10 @@ class Phonebook(private val context: Context) {
         }.orEmpty()
     }
 
-    fun emergencyCallSince(since: Long): Boolean {
-        val tm = context.getSystemService(TelephonyManager::class.java) ?: return false
-        return calls(50, since).any { it.type == Calls.OUTGOING_TYPE && it.number != null && runCatching { tm.isEmergencyNumber(it.number) }.getOrDefault(false) }
-    }
+    fun dialledSince(since: Long): List<Pair<String, Long>> = calls(1000, since).filter { it.type == Calls.OUTGOING_TYPE && it.number != null }.map { it.number!! to it.time }
+
+    fun isEmergency(number: String): Boolean = number in EMERGENCY ||
+        runCatching { context.getSystemService(TelephonyManager::class.java).isEmergencyNumber(number) }.getOrDefault(false)
 
     fun texts(limit: Int = 1500): List<Text> {
         if (!context.has(READ_SMS)) return emptyList()
@@ -70,7 +96,11 @@ class Phonebook(private val context: Context) {
 
     /** Contact names keyed by canonical number, for labelling long lists without a lookup per row. */
     fun nameIndex(): Map<String, String> {
-        val numbers = context.latch.numbers
-        return contacts().mapNotNull { c -> numbers.key(c.number)?.let { it to c.name } }.toMap()
+        val numbers = context.latch.numbers; val people = contacts()
+        keptNames?.let { (n, map) -> if (n === numbers && kept != null) return map }
+        return people.mapNotNull { c -> numbers.key(c.number)?.let { it to c.name } }.toMap().also { keptNames = numbers to it }
     }
+
+    /** Emergency numbers used in many countries, in case the phone can't say. The phone's own list covers the rest. */
+    private companion object { val EMERGENCY = setOf("112", "911", "999", "000") }
 }

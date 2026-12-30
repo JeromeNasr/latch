@@ -21,6 +21,9 @@ object SmsClassifier {
     private val amount = Regex("""(?i)([$€£₹¥]|\b(usd|eur|gbp|inr|rs\.?|aed|brl|r\$|lbp)\b)\s?\d|\d\s?([$€£₹]|\b(usd|eur|gbp|inr|aed|brl|lbp)\b)""")
     private val promo = Regex("""(?i)(\b(sale|\d+ ?% ?(off|de r[ée]duction|de descuento)|discount|coupon|promo( ?code)?|offer|deal|shop now|limited time|unsubscribe|stop to (end|opt|cancel)|text stop|reply stop|soldes|stop (sms|au \d+)|oferta|descuento)\b)""")
 
+    /** The websites a message's links really lead to, without the path that often hides them. */
+    fun sites(body: String): List<String> = link.findAll(body).map { it.value.replace(Regex("(?i)^https?://"), "").substringBefore('/').substringAfter('@').trimEnd('.', ',', ')').lowercase() }.distinct().take(5).toList()
+
     fun classify(body: String, isContact: Boolean, isPhoneNumber: Boolean, senderBlocked: Boolean = false): SmsVerdict {
         if (senderBlocked) return SmsVerdict(SmsKind.SPAM, listOf("Sender is on your block list"))
         if (isContact) return SmsVerdict(SmsKind.PERSONAL)

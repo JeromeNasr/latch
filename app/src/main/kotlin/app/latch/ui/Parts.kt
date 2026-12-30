@@ -177,6 +177,15 @@ fun Context.shortTime(t: Long): String {
     }
     return DateUtils.formatDateTime(this, t, flags)
 }
+fun Context.clock(t: Long): String = DateFormat.getTimeFormat(this).format(t)
+/** "Today", "Yesterday", "Tuesday, 3 June": a heading for a day's calls. */
+fun Context.dayName(day: java.time.LocalDate): String {
+    val today = java.time.LocalDate.now(java.time.ZoneId.systemDefault())
+    if (day == today) return "Today"
+    if (day == today.minusDays(1)) return "Yesterday"
+    val noon = day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    return DateUtils.formatDateTime(this, noon, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or if (day.year == today.year) DateUtils.FORMAT_NO_YEAR else DateUtils.FORMAT_SHOW_YEAR)
+}
 fun Context.fullTime(t: Long): String = DateUtils.formatDateTime(this, t, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
 fun duration(s: Long) = when { s >= 3600 -> "${s / 3600} h ${s % 3600 / 60} min"; s >= 60 -> "${s / 60} min ${s % 60} s"; else -> "$s s" }
 fun plural(n: Int, one: String, many: String = one + "s") = if (n == 1) "1 $one" else "%,d %s".format(n, many)

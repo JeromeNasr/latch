@@ -3,6 +3,8 @@ package app.latch.call
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import app.latch.data.Caller
 import app.latch.engine.Risk
@@ -12,7 +14,8 @@ object Announcer {
     private var tts: TextToSpeech? = null
 
     fun announce(c: Context, caller: Caller) {
-        if (c.getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+        val audio = c.getSystemService(AudioManager::class.java)
+        if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL || inCall(audio)) return
         stop()
         val phrase = phrase(caller)
         var engine: TextToSpeech? = null
@@ -26,7 +29,21 @@ object Announcer {
             }
         }
         tts = engine
+        hush = Hush(audio).also { main.post(it) }
     }
+
+    private fun inCall(a: AudioManager) = a.mode == AudioManager.MODE_IN_CALL || a.mode == AudioManager.MODE_IN_COMMUNICATION
+
+    /** Stops talking the moment the call is answered or the ringing ends. The sound mode says so without any permission. */
+    private class Hush(private val audio: AudioManager) : Runnable {
+        private var rang = false; private var checks = 0
+        override fun run() {
+            val ringing = audio.mode == AudioManager.MODE_RINGTONE
+            if ((rang && !ringing) || inCall(audio) || ++checks > 60) stop() else { rang = rang || ringing; main.postDelayed(this, 250) }
+        }
+    }
+    private val main = Handler(Looper.getMainLooper())
+    private var hush: Hush? = null
 
     fun phrase(caller: Caller) = when {
         caller.name != null -> "Call from ${caller.name}"
@@ -35,5 +52,5 @@ object Announcer {
         else -> "Unknown caller" + caller.place.substringBefore(" (").let { if (it.isBlank()) "" else " from $it" }
     }
 
-    fun stop() { tts?.let { runCatching { it.stop(); it.shutdown() } }; tts = null }
+    fun stop() { hush?.let(main::removeCallbacks); hush = null; tts?.let { runCatching { it.stop(); it.shutdown() } }; tts = null }
 }

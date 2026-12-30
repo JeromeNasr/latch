@@ -12,9 +12,12 @@ data class Person(val key: String, val name: String = "", val note: String = "",
 
 enum class ListKind { SPAM, NAMES }
 data class NumberList(val id: Long, val name: String, val kind: ListKind, val count: Int, val added: Long)
-data class Seen(val id: Long, val key: String, val time: Long, val action: Action, val risk: Risk, val reason: String)
+data class Seen(val id: Long, val key: String, val time: Long, val action: Action, val risk: Risk, val reason: String, val end: CallEnd, val out: Boolean)
 
-class Db(context: Context, name: String? = "latch.db") : SQLiteOpenHelper(context, name, null, 1) {
+/** How a call finished, as far as Android tells the call-screening app. */
+enum class CallEnd(val about: String = "") { UNKNOWN, MISSED, DECLINED, SHORT("under a minute"), MEDIUM("1 to 2 min"), LONG("over 2 min") }
+
+class Db(context: Context, name: String? = "latch.db") : SQLiteOpenHelper(context, name, null, 2) {
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -24,9 +27,19 @@ class Db(context: Context, name: String? = "latch.db") : SQLiteOpenHelper(contex
         db.execSQL("CREATE TABLE entries(num INTEGER, list INTEGER, label TEXT, reports INTEGER NOT NULL, PRIMARY KEY(num, list)) WITHOUT ROWID")
         db.execSQL("CREATE TABLE seen(id INTEGER PRIMARY KEY, num TEXT NOT NULL, time INTEGER NOT NULL, action TEXT NOT NULL, risk TEXT NOT NULL, reason TEXT NOT NULL)")
         db.execSQL("CREATE INDEX seen_time ON seen(time)")
+        addCallEnds(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {}
+    private fun addCallEnds(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE seen ADD COLUMN ending TEXT NOT NULL DEFAULT 'UNKNOWN'")
+        db.execSQL("ALTER TABLE seen ADD COLUMN outgoing INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("CREATE INDEX seen_num ON seen(num, time)")
+    }
+
+    /** History older than a year is dropped, so the file never grows without end. */
+    override fun onOpen(db: SQLiteDatabase) { if (!db.isReadOnly) db.delete("seen", "time<?", arrayOf("${System.currentTimeMillis() - 365 * Directory.DAY}")) }
+
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if (old < 2) addCallEnds(db) }
 
     // People
     fun person(key: String): Person? = query("SELECT num,name,note,mark FROM people WHERE num=?", key) { it.person() }.firstOrNull()
@@ -86,13 +99,17 @@ class Db(context: Context, name: String? = "latch.db") : SQLiteOpenHelper(contex
     ) { it.getString(0) }.firstOrNull()
 
     // Screening history
-    fun recordSeen(key: String, time: Long, v: Verdict) = writableDatabase.insert("seen", null, ContentValues().apply {
-        put("num", key); put("time", time); put("action", v.action.name); put("risk", v.risk.name); put("reason", v.reason)
+    fun recordSeen(key: String, time: Long, v: Verdict, outgoing: Boolean = false) = writableDatabase.insert("seen", null, ContentValues().apply {
+        put("num", key); put("time", time); put("action", v.action.name); put("risk", v.risk.name); put("reason", v.reason); put("outgoing", if (outgoing) 1 else 0)
     })
-    fun seenSince(key: String, since: Long) = count("SELECT COUNT(*) FROM seen WHERE num=? AND time>=?", key, "$since") > 0
+    /** Notes how the latest call with this number finished. */
+    fun endCall(key: String, end: CallEnd, since: Long) = writableDatabase.execSQL(
+        "UPDATE seen SET ending=? WHERE id=(SELECT id FROM seen WHERE num=? AND time>=? AND action<>'BLOCK' ORDER BY time DESC LIMIT 1) AND ending='UNKNOWN'", arrayOf(end.name, key, since))
+    fun lastChecked(): Long? = query("SELECT time FROM seen WHERE outgoing=0 ORDER BY time DESC LIMIT 1") { it.getLong(0) }.firstOrNull()
+    fun seenSince(key: String, since: Long) = count("SELECT COUNT(*) FROM seen WHERE num=? AND time>=? AND outgoing=0", key, "$since") > 0
     fun stopped(since: Long = 0) = count("SELECT COUNT(*) FROM seen WHERE action<>'ALLOW' AND time>=?", "$since")
-    fun seen(limit: Int = 1000): List<Seen> = query("SELECT id,num,time,action,risk,reason FROM seen ORDER BY time DESC LIMIT $limit") {
-        Seen(it.getLong(0), it.getString(1), it.getLong(2), Action.valueOf(it.getString(3)), Risk.valueOf(it.getString(4)), it.getString(5))
+    fun seen(limit: Int = 1000, since: Long = 0, key: String? = null): List<Seen> = query("SELECT id,num,time,action,risk,reason,ending,outgoing FROM seen WHERE time>=$since ${if (key != null) "AND num=?" else ""} ORDER BY time DESC LIMIT $limit", *listOfNotNull(key).toTypedArray()) {
+        Seen(it.getLong(0), it.getString(1), it.getLong(2), Action.valueOf(it.getString(3)), Risk.valueOf(it.getString(4)), it.getString(5), CallEnd.entries.find { e -> e.name == it.getString(6) } ?: CallEnd.UNKNOWN, it.getInt(7) == 1)
     }
 
     private fun count(sql: String, vararg args: String) = readableDatabase.rawQuery(sql, args).use { if (it.moveToFirst()) it.getInt(0) else 0 }

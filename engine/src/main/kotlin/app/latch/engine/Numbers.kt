@@ -51,8 +51,20 @@ class Numbers(homeRegion: String) {
 
     fun key(raw: String?): String? = parse(raw)?.key
 
+    /** Phone numbers written anywhere in a message. */
+    fun findIn(text: String): List<CallerNumber> = try {
+        util.findNumbers(text, home).take(5).mapNotNull { parse(it.rawString()) }.distinctBy { it.key }
+    } catch (_: Exception) { emptyList() }
+
+    private val places = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /** "Lyon, France (Orange)": looked up in tables shipped inside the app. Only the English tables are packaged, to keep the app small. */
     fun describe(number: CallerNumber, locale: Locale = Locale.getDefault()): String {
+        if (places.size > 2000) places.clear()
+        return places.getOrPut("$locale ${number.key}") { lookUp(number, locale) }
+    }
+
+    private fun lookUp(number: CallerNumber, locale: Locale): String {
         if (!number.isInternational) return if (number.key.length <= 6) "Short code" else ""
         return try {
             val p = util.parse(number.key, null)

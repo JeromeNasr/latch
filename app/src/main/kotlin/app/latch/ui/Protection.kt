@@ -20,10 +20,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.latch.call.PAUSE
 import app.latch.data.*
 import app.latch.engine.*
 import app.latch.latch
 import app.latch.lite
+import kotlinx.coroutines.delay
 import java.util.Calendar
 
 @Composable
@@ -35,15 +37,26 @@ fun ProtectionScreen(go: (String) -> Unit) {
     val stopped by load { app.db.stopped(System.currentTimeMillis() - 7 * Directory.DAY) }
     val lists by load { app.db.lists() }
     val rules by load { app.db.rules().size }
+    val checked by load { app.db.lastChecked() ?: 0L }
+    val screening by load { context.isScreeningApp() }
     val people by load { app.db.people().count { it.mark != Mark.NONE } }
 
     Page("Protection") {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-            BoltSwitch(p.enabled) { set(p.copy(enabled = it)) }
-            Text(if (p.enabled) "Latched" else "Unlatched", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp), style = MaterialTheme.typography.headlineMedium)
-            Text(if (!p.enabled) "Callers are still labelled, but nobody is stopped. Tap the bolt to block again."
+            val until = app.prefs.pausedUntil
+            var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(tick) { while (true) { now = System.currentTimeMillis(); if (app.prefs.pausedUntil <= now) break; delay(minOf(30_000L, app.prefs.pausedUntil - now + 50)) } }
+            val paused = p.enabled && until > now
+            fun pause(t: Long) { app.prefs.pausedUntil = t; app.changed() }
+            BoltSwitch(p.enabled && !paused) { if (paused) pause(0) else set(p.copy(enabled = it)) }
+            Text(if (paused) "Paused" else if (p.enabled) "Latched" else "Unlatched", Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp), style = MaterialTheme.typography.headlineMedium)
+            Text(if (paused) "Every call rings until ${context.clock(until)}, then blocking comes back by itself."
+                else if (!p.enabled) "Callers are still labelled, but nobody is stopped. Tap the bolt to block again."
                 else if ((stopped ?: 0) == 0) "No unwanted calls in the last 7 days." else plural(stopped!!, "unwanted call") + " stopped in the last 7 days.",
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (p.enabled) TextButton({ pause(if (paused) 0 else System.currentTimeMillis() + PAUSE) }, Modifier.padding(horizontal = 4.dp)) { Text(if (paused) "Resume now" else "Pause for 1 hour") }
+            if (screening == false) LinkRow("Latch isn't screening calls", "Nothing can be stopped until you finish setup") { go("setup") }
+            else checked?.let { t -> LinkRow(if (t == 0L) "No call checked yet" else "Last call checked: ${context.fullTime(t)}", if (t == 0L) "The time appears here after your next incoming call." else "If newer calls are missing, your phone may be closing Latch. See how to prevent that.") { go("setup") } }
 
             SectionTitle("Your lists")
             val spam = lists.orEmpty().filter { it.kind == ListKind.SPAM }
@@ -70,7 +83,7 @@ fun ProtectionScreen(go: (String) -> Unit) {
             }
 
             SectionTitle("Let in only people I know")
-            ToggleRow("Contacts only", "Stop everyone who isn't in your contacts, unless you named or allowed them", p.contactsOnly, on) { set(p.copy(contactsOnly = it)) }
+            ToggleRow("Contacts only", "Stop everyone who isn't in your contacts, unless you named, allowed or recently called them", p.contactsOnly, on) { set(p.copy(contactsOnly = it)) }
             ToggleRow("Quiet hours", "Silence people you don't know at set times. People you know still ring.", p.quiet.enabled, on) { set(p.copy(quiet = p.quiet.copy(enabled = it))) }
             if (p.quiet.enabled) Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TimeButton("From", p.quiet.startMinute, on) { set(p.copy(quiet = p.quiet.copy(startMinute = it))) }
@@ -81,7 +94,7 @@ fun ProtectionScreen(go: (String) -> Unit) {
             SectionTitle("How to stop a call")
             Choice("Hang up", "The phone never rings. Callers may reach voicemail.", p.spamAction == Action.BLOCK, on) { set(p.copy(spamAction = Action.BLOCK)) }
             Choice("Silence", "It rings out quietly and shows as missed.", p.spamAction == Action.SILENCE, on) { set(p.copy(spamAction = Action.SILENCE)) }
-            Text(if (LocalContext.current.lite) "Latch Lite can't see the calls you make. If you call an emergency number, turn blocking off here so responders can reach you." else "After you call an emergency number, Latch lets every call through for 24 hours so responders can reach you.", Modifier.padding(16.dp, 20.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("After you call an emergency number, Latch lets every call through for 24 hours so responders can reach you." + if (context.lite) " This works only if your phone reports that call to Latch, so check that blocking is off here if you are waiting for a call back." else "", Modifier.padding(16.dp, 20.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

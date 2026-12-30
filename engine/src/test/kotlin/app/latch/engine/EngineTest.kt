@@ -16,6 +16,10 @@ class NumbersTest {
         assertEquals("+16502530000", Numbers("US").key("6502530000")); assertEquals("+33612345678", fr.key("33612345678")); assertFalse(Numbers("US").parse("1234567890")!!.valid)
     }
     @Test fun `impossible number is flagged`() { assertFalse(Numbers("US").parse("+1 123 456 7890")!!.valid) }
+    @Test fun `numbers and sites are found in a message`() {
+        assertEquals(listOf("+18005550199", "+442079460123"), Numbers("US").findIn("Call 1-800-555-0199 or +44 20 7946 0123 before 12/30/2026.").map { it.key })
+        assertEquals(listOf("usps-help.top", "bit.ly"), SmsClassifier.sites("Go to https://usps.com@USPS-help.top/track?x=1 or bit.ly/abc."))
+    }
     @Test fun `place comes from offline tables`() {
         val n = Numbers("US"); val d = n.describe(n.parse("+16502530000")!!, Locale.US)
         assertTrue(d, d.contains("Mountain View") || d.contains("California"))
@@ -25,6 +29,11 @@ class NumbersTest {
 }
 
 class DeciderTest {
+    @Test fun `someone you called may call back`() {
+        val abroad = Policy(contactsOnly = true, blockForeign = true); val london = nums.parse("+442079460123")
+        assertEquals(Action.BLOCK, act(Facts(london), abroad)); assertEquals(Action.ALLOW, act(Facts(london, dialled = true), abroad))
+        assertEquals(Action.BLOCK, act(Facts(london, dialled = true, listHit = ListHit("x", null, 3)), abroad)); assertEquals(Action.BLOCK, act(Facts(london, dialled = true, mark = Mark.BLOCKED), abroad))
+    }
     private val nums = Numbers("US")
     private val d = Decider(nums)
     private val stranger = nums.parse("+14155552671")

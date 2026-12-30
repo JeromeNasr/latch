@@ -28,7 +28,7 @@ object CallerPopup {
 
     fun show(c: Context, caller: Caller) {
         hide()
-        if (!Settings.canDrawOverlays(c)) { Notifier.incoming(c, caller); context = c; return }
+        if (!Settings.canDrawOverlays(c)) { Notifier.incoming(c, caller); Notifier.flash(c, caller); context = c; return }
         val wm = c.getSystemService(WindowManager::class.java)
         val card = build(c, caller)
         val lp = WindowManager.LayoutParams(

@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.latch.call.Notifier
 import app.latch.data.has
 import app.latch.latch
 import app.latch.lite
@@ -48,6 +49,15 @@ fun SetupScreen(first: Boolean, done: () -> Unit) {
                 if (!context.lite) Step("Show over other apps", "Puts the caller's details on top of the ringing screen. Find Latch in the list that opens and switch it on.", Settings.canDrawOverlays(context), "Open settings") { open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri)) }
                 if (Build.VERSION.SDK_INT >= 33) Step("Notifications", if (context.lite) "Shows who is calling and which calls were stopped." else "Tells you which calls were stopped, so you can undo a mistake.", context.has(POST_NOTIFICATIONS), "Allow") { ask.launch(arrayOf(POST_NOTIFICATIONS)) }
                 if (context.readsTexts) Step("Texts (optional)", "Sorts messages and warns about scams. Latch can only read them, never send or delete.", context.has(READ_SMS) && context.has(RECEIVE_SMS), "Allow") { ask.launch(arrayOf(READ_SMS, RECEIVE_SMS)) }
+
+                if (context.lite && !first && (Build.VERSION.SDK_INT < 33 || context.has(POST_NOTIFICATIONS))) {
+                    LinkRow("Show me an example", "On a locked phone, a notification slides in at the top. While you use the phone, a short message appears at the bottom instead. This shows both.") {
+                        val example = app.directory.identify("+442079460123").copy(name = "Example caller")
+                        Notifier.incoming(app, example, slideIn = true); Notifier.flash(app, example)
+                    }
+                    LinkRow("Nothing slid in", "Open notification settings, then “Who is calling”, and allow pop-up or floating notifications. Some phones keep them off for new apps.") { open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
+                }
+                if (!first) LinkRow("Keep Latch running", "Some phones, such as Xiaomi, Oppo, Vivo and Huawei, close apps to save power. In App info, switch on Autostart if you see it, and set battery use to unrestricted.") { open(appInfo) }
 
                 Surface(Modifier.fillMaxWidth().padding(16.dp), MaterialTheme.shapes.large, if (refused) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(16.dp)) {

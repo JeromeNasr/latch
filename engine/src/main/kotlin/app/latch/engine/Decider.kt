@@ -72,6 +72,8 @@ data class Facts(
     val repeated: Boolean = false,
     /** An emergency number was dialled recently, so a dispatcher may be calling back. */
     val emergencyRecent: Boolean = false,
+    /** You called this number in the last two days, so this is probably them calling back. */
+    val dialled: Boolean = false,
     val minuteOfDay: Int = 12 * 60,
 )
 
@@ -102,6 +104,7 @@ class Decider(private val numbers: Numbers) {
         if (p.blockFailedVerification && f.verificationFailed) return stop("Caller ID failed the carrier's check")
         if (p.blockInvalid && n.isInternational && !n.valid) return stop("Number cannot exist, likely faked")
         if (p.blockPremiumRate && numbers.isPremiumRate(n)) return stop("Premium-rate number")
+        if (f.dialled && natural.risk <= Risk.UNKNOWN) return natural.allowed("You called them recently")
         if (p.blockForeign && n.region != null && n.region != numbers.home) return stop("International number")
         if (p.blockNeighbour && isNeighbour(n, p.myNumber)) return stop("Imitates your own number")
 

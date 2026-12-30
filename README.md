@@ -11,11 +11,13 @@ Needs JDK 17+ and the Android SDK (platform 36).
 
 This makes three versions of the same app:
 
-- `lite`: call blocking and caller ID through Android's call-screening role. Asks only for contacts and notifications. It shows the caller in a notification instead of a card, and has no phone call history, spoken names or fake call. It can't pause blocking after an emergency call.
+- `lite`: call blocking and caller ID through Android's call-screening role. Asks only for contacts and notifications. It shows the caller in a notification instead of a card, lists calls from the moment it is set up, checks messages you share or paste instead of reading your texts, and rings a fake call only while its screen stays open.
 - `calls`: everything except the text features.
 - `full`: everything, including text sorting and scam-text warnings.
 
 Google Play Protect can refuse apps from outside the Play Store that ask for a lot, so try `lite` if the others won't install.
+
+How `lite` manages without phone permissions: Android shows the call-screening app every incoming call, and outgoing ones too, and opens `CallEndedActivity` in it when a call ends (`TelecomManager.ACTION_POST_CALL`). That gives it a call list, missed calls, "Who was that?" and the pause after an emergency call. Phone makers can change this, so nothing essential depends on it.
 
 They share one app ID and signing key, so any of them can be installed over another.
 

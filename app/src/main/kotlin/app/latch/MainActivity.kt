@@ -62,8 +62,10 @@ class MainActivity : ComponentActivity() {
         // Registered here rather than once, because the permissions may only just have been granted.
         if (has(READ_CALL_LOG)) contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, watcher)
         if (has(READ_SMS)) contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, watcher)
-        latch.changed()
+        // Coming back may mean new permissions or calls. The first time, the screens are loading anyway.
+        if (seenBefore) latch.changed() else seenBefore = true
     }
+    private var seenBefore = false
     override fun onPause() { contentResolver.unregisterContentObserver(watcher); super.onPause() }
 
     private fun import(uri: Uri, kind: ListKind) {
@@ -99,6 +101,11 @@ fun Root(intent: Intent?, consumed: () -> Unit, import: (Uri, ListKind) -> Unit,
     LaunchedEffect(intent) {
         val i = intent ?: return@LaunchedEffect
         i.getStringExtra("number")?.let { if (app.prefs.setupDone && it.isNotEmpty()) stack.add("number:$it") }
+        (i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT) ?: i.getCharSequenceExtra(Intent.EXTRA_TEXT))?.toString()?.trim()?.takeIf { it.isNotEmpty() && app.prefs.setupDone }?.let { text ->
+            val onlyNumber = text.length <= 25 && text.none { c -> c.isLetter() } && text.count(Char::isDigit) >= 3
+            val key = if (onlyNumber) app.numbers.key(text) else null
+            stack.add(if (key != null) "number:$key" else "check:" + text.take(5000))
+        }
         @Suppress("DEPRECATION")
         offered = if (i.action == Intent.ACTION_VIEW) i.data else if (i.action == Intent.ACTION_SEND) i.getParcelableExtra(Intent.EXTRA_STREAM) else null
         consumed()
@@ -132,6 +139,7 @@ fun Root(intent: Intent?, consumed: () -> Unit, import: (Uri, ListKind) -> Unit,
                     "settings" -> SettingsScreen(back, go)
                     "setup" -> SetupScreen(false, back)
                     "fake" -> FakeCallSetup(back)
+                    "check" -> CheckScreen(if (':' in route) arg else "", back, go)
                 }
             }
         }

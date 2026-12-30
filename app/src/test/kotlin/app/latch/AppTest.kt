@@ -158,8 +158,74 @@ class LogicTest {
         val t = loadThreads(app).associate { it.sender to it.verdict.kind }
         assertEquals(mapOf(FRIEND to SmsKind.PERSONAL, "+13125550177" to SmsKind.SPAM, "Google" to SmsKind.CODE, "MYBANK" to SmsKind.MONEY), t)
     }
+    private fun ended(number: String?, cause: Int, duration: Int = -1) = CallEndedActivity.ended(app, Intent(android.telecom.TelecomManager.ACTION_POST_CALL)
+        .putExtra(android.telecom.TelecomManager.EXTRA_HANDLE, number?.let { Uri.fromParts("tel", it, null) }).putExtra(android.telecom.TelecomManager.EXTRA_DISCONNECT_CAUSE, cause).putExtra(android.telecom.TelecomManager.EXTRA_CALL_DURATION, duration))
+    @Test fun `lite learns how calls end`() {
+        assumeTrue(app.lite)
+        assertEquals("ring", ring(STRANGER)); ended(STRANGER, android.telecom.DisconnectCause.MISSED)
+        assertTrue(notes().toString(), notes().any { it.startsWith("Who was") }); assertEquals("", app.prefs.pendingAsk)
+        assertEquals(Calls.MISSED_TYPE, app.phonebook.calls().first().type)
+        assertEquals("ring", ring(FRIEND)); ended(FRIEND, android.telecom.DisconnectCause.REMOTE, android.telecom.TelecomManager.DURATION_LONG)
+        assertEquals("over 2 min", app.phonebook.calls().first().about); assertEquals(1, notes().count { it.startsWith("Who was") })
+        assertEquals("ring", ring(null)); ended(null, android.telecom.DisconnectCause.REJECTED); assertEquals(Calls.REJECTED_TYPE, app.phonebook.calls().first().type)
+        // With the question switched off, the caller notification goes away with the call. A "Silenced" note stays.
+        app.prefs.askAfter = false; ring("+12125550188"); assertTrue(notes().any { "555-0188" in it }); ended("+12125550188", android.telecom.DisconnectCause.REMOTE); assertFalse(notes().any { "555-0188" in it })
+        app.prefs.policy = Policy(spamAction = Action.SILENCE); ring(SPAMMER); ended(SPAMMER, android.telecom.DisconnectCause.MISSED); assertTrue(notes().any { it.startsWith("Silenced") })
+        ended("garbage", 99); CallEndedActivity.ended(app, Intent()) // must not crash
+    }
+    @Test fun `lite notes calls you make and expects calls back`() {
+        assumeTrue(app.lite)
+        app.prefs.policy = Policy(contactsOnly = true, blockForeign = true)
+        assertEquals("block", ring("+442079460123"))
+        ring("+442079460123", android.telecom.Call.Details.DIRECTION_OUTGOING); repeat(50) { if (app.phonebook.calls().first().type != Calls.OUTGOING_TYPE) java.lang.Thread.sleep(20) }
+        assertEquals("+442079460123" to Calls.OUTGOING_TYPE, app.phonebook.calls().first().let { it.number to it.type })
+        assertEquals("ring", ring("+442079460123")); assertEquals("block", ring(STRANGER))
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(1, java.util.concurrent.TimeUnit.SECONDS); assertEquals("You called them recently. London, United Kingdom (Landline)", org.robolectric.shadows.ShadowToast.getTextOfLatestToast().removePrefix("Unknown caller. "))
+        app.directory.recordOutgoing("*100#"); assertEquals(Calls.BLOCKED_TYPE, app.phonebook.calls().first().type)
+        app.directory.recordOutgoing("112"); assertEquals("ring", ring(STRANGER))
+        assertEquals("ring", ring(SPAMMER)) // a responder may call from any number
+    }
+    @Test fun `the caller notification never covers the answer button`() {
+        fun channel() = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.first { "253-0000" in it.extras.getString("android.title").orEmpty() }.channelId
+        val keyguard = shadowOf(app.getSystemService(android.app.KeyguardManager::class.java)); val power = shadowOf(app.getSystemService(android.os.PowerManager::class.java))
+        val caller = app.directory.identify(STRANGER)
+        keyguard.setKeyguardLocked(false); power.turnScreenOn(true); Notifier.incoming(app, caller); assertEquals("incoming_quiet", channel())
+        keyguard.setKeyguardLocked(true); Notifier.incoming(app, caller); assertEquals("incoming", channel())
+        keyguard.setKeyguardLocked(false); power.turnScreenOn(false); Notifier.incoming(app, caller); assertEquals("incoming", channel())
+    }
+    @Test fun `pausing lets calls through and ends by itself`() {
+        app.prefs.pausedUntil = System.currentTimeMillis() + PAUSE; assertEquals("ring", ring(SPAMMER)); assertTrue(PauseTile.status(app).startsWith("Paused"))
+        app.prefs.pausedUntil = System.currentTimeMillis() - 1; assertEquals("block", ring(SPAMMER)); assertEquals("On", PauseTile.status(app))
+        assertFalse("pausedUntil" in app.directory.export())
+    }
+    @Test fun `contacts are read again only after they change`() {
+        assertEquals("Maya Okafor", app.phonebook.nameIndex()[FRIEND]); assertSame(app.phonebook.nameIndex(), app.phonebook.nameIndex())
+        FakePhone.contacts = listOf("Maya Lind" to "(415) 555-2671"); assertEquals("Maya Okafor", app.phonebook.nameIndex()[FRIEND])
+        app.contentResolver.notifyChange(android.provider.ContactsContract.Contacts.CONTENT_URI, null); shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("Maya Lind", app.phonebook.nameIndex()[FRIEND])
+    }
+    @Test fun `data from version 1 is kept and old history goes`() {
+        app.db.close(); app.deleteDatabase("latch.db")
+        app.openOrCreateDatabase("latch.db", 0, null).use { d ->
+            d.execSQL("CREATE TABLE people(num TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT NOT NULL, mark INTEGER NOT NULL) WITHOUT ROWID")
+            d.execSQL("CREATE TABLE rules(id INTEGER PRIMARY KEY, type TEXT NOT NULL, pattern TEXT NOT NULL, note TEXT NOT NULL, UNIQUE(type, pattern))")
+            d.execSQL("CREATE TABLE lists(id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, count INTEGER NOT NULL, added INTEGER NOT NULL)")
+            d.execSQL("CREATE TABLE entries(num INTEGER, list INTEGER, label TEXT, reports INTEGER NOT NULL, PRIMARY KEY(num, list)) WITHOUT ROWID")
+            d.execSQL("CREATE TABLE seen(id INTEGER PRIMARY KEY, num TEXT NOT NULL, time INTEGER NOT NULL, action TEXT NOT NULL, risk TEXT NOT NULL, reason TEXT NOT NULL)")
+            d.execSQL("CREATE INDEX seen_time ON seen(time)")
+            d.execSQL("INSERT INTO people VALUES('$STRANGER','Plumber','',1)")
+            for (days in listOf(1, 500)) d.execSQL("INSERT INTO seen(num,time,action,risk,reason) VALUES('$STRANGER',${System.currentTimeMillis() - days * Directory.DAY},'BLOCK','SPAM','x')")
+            d.version = 1
+        }
+        val db = Db(app); assertEquals("Plumber", db.person(STRANGER)!!.name); assertEquals(CallEnd.UNKNOWN, db.seen().single().end); db.close()
+    }
+    @Test fun `a fake end of call from another app is refused`() {
+        assumeTrue(app.lite)
+        val a = app.packageManager.resolveActivity(Intent(android.telecom.TelecomManager.ACTION_POST_CALL).setPackage(app.packageName), 0)!!.activityInfo
+        assertEquals("android.permission.MODIFY_PHONE_STATE", a.permission)
+    }
     /** Drives the real service the way Android does and captures what it answers. */
-    private fun ring(number: String?): String {
+    private fun ring(number: String?, direction: Int = android.telecom.Call.Details.DIRECTION_INCOMING): String {
         val answers = java.util.concurrent.LinkedBlockingQueue<Any>()
         val type = Class.forName("com.android.internal.telecom.ICallScreeningAdapter")
         val adapter = java.lang.reflect.Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, m, args -> if (m.name == "onScreeningResponse") answers.add(args.last()); null }
@@ -167,7 +233,7 @@ class LogicTest {
         org.robolectric.util.ReflectionHelpers.setField(android.telecom.CallScreeningService::class.java, service, "mCallScreeningAdapter", adapter)
         val d = org.robolectric.shadow.api.Shadow.newInstanceOf(android.telecom.Call.Details::class.java)
         org.robolectric.util.ReflectionHelpers.setField(d, "mHandle", number?.let { Uri.fromParts("tel", it, null) })
-        org.robolectric.util.ReflectionHelpers.setField(d, "mCallDirection", android.telecom.Call.Details.DIRECTION_INCOMING)
+        org.robolectric.util.ReflectionHelpers.setField(d, "mCallDirection", direction)
         service.onScreenCall(d)
         val r = answers.poll(3, java.util.concurrent.TimeUnit.SECONDS) ?: error("no answer")
         java.lang.Thread.sleep(100); shadowOf(android.os.Looper.getMainLooper()).idle(); assertTrue("answered twice", answers.isEmpty())
@@ -176,7 +242,7 @@ class LogicTest {
     }
     @Test fun `service answers android`() {
         assertEquals("block", ring(SPAMMER)); assertTrue(notes().toString(), notes().any { it.startsWith("Blocked:") })
-        assertEquals("ring", ring(FRIEND)); assertEquals("ring", ring(STRANGER)); assertEquals(if (app.lite) "" else STRANGER, app.prefs.pendingAsk); assertEquals("ring", ring(null))
+        assertEquals("ring", ring(FRIEND)); assertEquals("ring", ring(STRANGER)); assertEquals(STRANGER, app.prefs.pendingAsk); assertEquals("ring", ring(null))
         app.prefs.policy = Policy(spamAction = Action.SILENCE); assertEquals("silence", ring(SPAMMER))
     }
     @Test fun `a broken database still lets calls ring`() {
@@ -285,10 +351,39 @@ class MoreScreensTest : ScreenBase() {
     @Test fun `lite offers nothing it cannot do`() {
         assumeTrue(app.lite)
         start(); wait("Maya"); ui.onNodeWithText("Missed").assertDoesNotExist(); shot("lite_calls")
-        ui.onNodeWithText("Protection").performClick(); wait("Latched"); ui.onNodeWithText("can't see the calls you make", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Protection").performClick(); wait("Latched"); ui.onNodeWithText("reports that call to Latch", substring = true).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Calls").performClick(); wait("Maya"); ui.onNodeWithContentDescription("Settings").performClick(); wait("Show who is calling"); shot("lite_settings")
-        listOf("Fake a call", "Say the caller's name", "Ask who an unknown caller was").forEach { ui.onNodeWithText(it).assertDoesNotExist() }
-        ui.onNodeWithText("Permissions").performScrollTo().performClick(); wait("Restricted setting"); ui.onNodeWithText("Show over other apps").assertDoesNotExist(); shot("lite_setup")
+        listOf("Fake a call", "Say the caller's name", "Ask who an unknown caller was").forEach { ui.onNodeWithText(it).assertExists() }
+        ui.onNodeWithText("Permissions").performScrollTo().performClick(); wait("Restricted setting"); ui.onNodeWithText("Show over other apps").assertDoesNotExist(); ui.onNodeWithText("Keep Latch running").performScrollTo(); shot("lite_setup")
+        ui.onNodeWithText("Show me an example").performScrollTo().performClick()
+        ui.waitUntil(3000) { shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.any { "Example caller" == it.extras.getString("android.title") } }
+    }
+    @Test fun `pause button`() {
+        start(route = "protection"); wait("Pause for 1 hour"); ui.onNodeWithText("Pause for 1 hour").performClick(); wait("Every call rings until"); shot("paused"); assertTrue(app.prefs.pausedUntil > System.currentTimeMillis())
+        ui.onNodeWithText("Resume now").performClick(); wait("Latched"); assertEquals(0, app.prefs.pausedUntil)
+    }
+    @Test fun `check a message`() {
+        val scam = "USPS: your package is on hold. Verify your address: https://usps-help.top/x or call 1-800-555-0199"
+        ui.setContent { LatchTheme(1) { Root(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, scam), {}, { _, _ -> }) } }
+        wait("Looks like a scam"); wait("usps-help.top"); wait("(800) 555-0199"); shot("check")
+        ui.onNodeWithText("Clear").performClick(); ui.onNode(hasSetTextAction()).performTextInput("Lunch at noon?"); wait("No warning signs found"); shot("check_ok")
+    }
+    @Test fun `a shared number opens its page`() {
+        ui.setContent { LatchTheme(1) { Root(Intent(Intent.ACTION_PROCESS_TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT, " (650) 253-0000 "), {}, { _, _ -> }) } }
+        wait("Block this number")
+    }
+    @Test fun `fake call waits in the dark`() {
+        var due = false; val dark = ArrayList<Boolean>()
+        ui.mainClock.autoAdvance = false
+        ui.setContent { FakeCallWait(android.os.SystemClock.elapsedRealtime() + 6000, { dark += it }, {}, { due = true }) }
+        ui.mainClock.advanceTimeBy(100); ui.onNodeWithText("Your phone will ring soon").assertExists()
+        ui.mainClock.advanceTimeBy(4100); ui.onNodeWithText("Your phone will ring soon").assertDoesNotExist(); assertEquals(true, dark.last()); assertFalse(due)
+        ui.mainClock.advanceTimeBy(2500); assertTrue(due)
+    }
+    @Test fun `caller pictures`() {
+        val b = Bitmap.createBitmap(500, 120, Bitmap.Config.ARGB_8888); val c = Canvas(b); c.drawColor(-1)
+        listOf(FRIEND, STRANGER, SPAMMER).forEachIndexed { i, n -> c.drawBitmap(Notifier.avatar(app, app.directory.identify(n)), 10f + i * 120, 10f, null) }
+        File("build/shots").mkdirs(); File("build/shots/avatars.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     @Test fun `calls-only build never mentions texts`() {
         assumeTrue(!app.readsTexts)

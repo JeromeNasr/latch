@@ -12,7 +12,14 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" tools:node="remove" />
 
     <application>
-        <activity android:name="app.latch.call.FakeCallActivity" tools:node="remove" />
+        <!-- Android opens this when a call ends. Only the system holds the permission named here, so no other app can fake it. -->
+        <activity android:name="app.latch.call.CallEndedActivity" android:exported="true" android:permission="android.permission.MODIFY_PHONE_STATE"
+            android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true" android:noHistory="true" android:showWhenLocked="true" android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.telecom.action.POST_CALL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <receiver android:name="app.latch.call.CallStateReceiver" tools:node="remove" />
     </application>
 </manifest>

@@ -25,6 +25,10 @@ class ScreeningService : CallScreeningService() {
     override fun onScreenCall(details: Call.Details) {
         if (details.callDirection != Call.Details.DIRECTION_INCOMING) {
             respondToCall(details, CallResponse.Builder().build())
+            val app = applicationContext.latch
+            if (app.lite) details.handle?.schemeSpecificPart?.let { n ->
+                worker.execute { try { app.directory.recordOutgoing(n); app.changed() } catch (e: Exception) { Log.w("Latch", "Could not note outgoing call", e) } }
+            }
             return
         }
         val answered = AtomicBoolean(false)
@@ -36,10 +40,12 @@ class ScreeningService : CallScreeningService() {
             try {
                 val raw = details.handle?.schemeSpecificPart?.takeIf { it.isNotBlank() }
                 val failed = Build.VERSION.SDK_INT >= 30 && details.callerNumberVerificationStatus == Connection.VERIFICATION_STATUS_FAILED
-                val caller = applicationContext.latch.directory.screen(raw, failed)
-                // If the time limit already let the call through, it is ringing: show it as such.
-                val late = answered.get()
-                answer(response(caller.verdict.action))
+                var late = false
+                val caller = applicationContext.latch.directory.screen(raw, failed) { action ->
+                    // If the time limit already let the call through, it is ringing: show it as such.
+                    late = answered.get()
+                    answer(response(action))
+                }
                 main.post { if (late) followUp(caller.copy(verdict = caller.verdict.copy(action = Action.ALLOW))) else followUp(caller) }
             } catch (e: Throwable) {
                 Log.w("Latch", "Screening failed, letting the call ring", e)
@@ -53,9 +59,9 @@ class ScreeningService : CallScreeningService() {
         app.changed()
         val prefs = app.prefs
         if (caller.verdict.action == Action.ALLOW) {
-            prefs.pendingAsk = if (!app.lite && prefs.askAfter && caller.name == null && caller.person == null && caller.number != null) caller.key else ""
+            prefs.pendingAsk = if (prefs.askAfter && caller.name == null && caller.person == null && caller.number != null) caller.key else ""
             if (prefs.popup && (!caller.isContact || prefs.popupContacts)) CallerPopup.show(app, caller)
-            if (prefs.announce && !app.lite) Announcer.announce(app, caller)
+            if (prefs.announce) Announcer.announce(app, caller)
         } else {
             prefs.pendingAsk = ""
             if (prefs.notifyBlocked) Notifier.stopped(app, caller)

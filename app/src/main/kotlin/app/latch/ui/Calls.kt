@@ -22,6 +22,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import app.latch.LatchApp
 import app.latch.data.*
 import app.latch.engine.*
@@ -63,7 +65,7 @@ fun CallsScreen(go: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var show by rememberSaveable { mutableStateOf(Show.ALL) }
     val calls by load { loadCalls(app) }
-    val stopped by load { loadStopped(app) }
+    val stopped by load(show == Show.STOPPED) { if (show == Show.STOPPED) loadStopped(app) else null }
     val contacts by load { app.phonebook.contacts() }
     val ready by load { context.isScreeningApp() }
 
@@ -80,7 +82,9 @@ fun CallsScreen(go: (String) -> Unit) {
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Show.entries.filter { it != Show.MISSED || !context.lite }.forEach { FilterChip(show == it, { show = it }, { Text(it.title) }) }
+            // Lite only learns of missed calls when the phone reports how calls ended, and not every phone does.
+            val missed = !context.lite || calls.orEmpty().any { it.type == Calls.MISSED_TYPE || it.type == Calls.REJECTED_TYPE }
+            Show.entries.filter { it != Show.MISSED || missed }.forEach { FilterChip(show == it, { show = it }, { Text(it.title) }) }
         }
         val list = when (show) {
             Show.ALL -> calls
@@ -94,22 +98,33 @@ fun CallsScreen(go: (String) -> Unit) {
             list.isEmpty() -> when (show) {
                 Show.STOPPED -> Empty("Nothing stopped yet", "Calls that Latch blocks or silences are listed here with the reason, so you can undo a mistake.")
                 Show.UNKNOWN -> Empty("No unknown callers", "Everyone in your call log has a name.")
-                else -> Empty("No calls here", if (context.lite) "Incoming calls appear here once Latch has checked them." else "Calls appear as soon as you make or receive one.")
+                else -> Empty("No calls here", if (context.lite) "Calls appear here from the moment you set Latch up." else "Calls appear as soon as you make or receive one.")
             }
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(list) { i ->
+                items(list.withDays()) { i ->
+                    if (i !is CallItem) { DayTitle(context.dayName(i as java.time.LocalDate)); return@items }
                     val c = i.caller
                     val what = i.stopped ?: when {
                         c.risk == Risk.SPAM || c.risk == Risk.SUSPICIOUS -> c.verdict.reason
                         c.name == null && c.place.isNotBlank() -> "${typeName(i.type)}, ${c.place}"
                         else -> typeName(i.type)
                     }
-                    CallerRow(c, what, context.shortTime(i.time), alert = i.type == Calls.MISSED_TYPE, count = i.count) { go("number:${c.key}") }
+                    CallerRow(c, what, context.clock(i.time), alert = i.type == Calls.MISSED_TYPE, count = i.count) { go("number:${c.key}") }
                 }
             }
         }
     }
 }
+
+/** Puts a date in front of each day's calls. */
+fun List<CallItem>.withDays(): List<Any> = buildList {
+    val zone = java.time.ZoneId.systemDefault(); var day: java.time.LocalDate? = null
+    for (c in this@withDays) { val d = java.time.Instant.ofEpochMilli(c.time).atZone(zone).toLocalDate(); if (d != day) { add(d); day = d }; add(c) }
+}
+
+@Composable
+private fun DayTitle(text: String) = Text(text, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp).semantics { heading() },
+    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 private fun SearchResults(query: String, calls: List<CallItem>, contacts: List<Contact>, go: (String) -> Unit) {
@@ -117,7 +132,7 @@ private fun SearchResults(query: String, calls: List<CallItem>, contacts: List<C
     val results by load(query, calls, contacts) {
         val digits = query.filter { it.isDigit() }
         fun hit(name: String?, number: String) = name?.contains(query.trim(), true) == true || (digits.length >= 3 && number.filter { it.isDigit() }.contains(digits.trimStart('0')))
-        val rules = app.db.rules(); val names = contacts.mapNotNull { c -> app.numbers.key(c.number)?.let { it to c.name } }.toMap()
+        val rules = app.db.rules(); val names = app.phonebook.nameIndex()
         val keys = LinkedHashSet<String>()
         app.numbers.parse(query)?.takeIf { digits.length >= 3 }?.let { keys += it.key }
         contacts.filter { hit(it.name, it.number) }.take(40).mapNotNullTo(keys) { app.numbers.key(it.number) }
@@ -134,8 +149,8 @@ private fun SearchResults(query: String, calls: List<CallItem>, contacts: List<C
 fun NumberScreen(key: String, back: () -> Unit, go: (String) -> Unit) {
     val context = LocalContext.current; val app = context.latch
     val caller by load(key) { app.directory.identify(key) }
-    val history by load(key) { app.phonebook.calls(3000).filter { app.numbers.key(it.number).orEmpty() == key } }
-    val stopped by load(key) { app.db.seen().filter { it.key == key && it.action != Action.ALLOW } }
+    val history by load(key) { if (context.lite) app.phonebook.calls(1000, key = key) else app.phonebook.calls(3000).filter { app.numbers.key(it.number).orEmpty() == key } }
+    val stopped by load(key) { app.db.seen(key = key).filter { it.action != Action.ALLOW } }
     val c = caller ?: return
 
     Page("", back) {
@@ -176,7 +191,7 @@ fun NumberScreen(key: String, back: () -> Unit, go: (String) -> Unit) {
                     val talk = h.sumOf { it.seconds }
                     Text(plural(h.size, "call") + if (talk > 0) ", ${duration(talk)} in total" else "", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                items(h.take(100)) { HistoryRow(typeName(it.type) + if (it.seconds > 0) ", ${duration(it.seconds)}" else "", context.fullTime(it.time)) }
+                items(h.take(100)) { HistoryRow(typeName(it.type) + if (it.seconds > 0) ", ${duration(it.seconds)}" else if (it.about.isNotEmpty()) ", ${it.about}" else "", context.fullTime(it.time)) }
             }
             if (s.isNotEmpty()) {
                 item { SectionTitle("Stopped by Latch") }

@@ -32,21 +32,33 @@ class Directory(private val app: LatchApp) {
             f.number?.let { db.person(it.key) }, f.isContact)
     }
 
-    /** The decision for a call that is ringing right now. */
-    fun screen(raw: String?, verificationFailed: Boolean, now: Long = System.currentTimeMillis()): Caller {
-        val policy = app.prefs.policy
+    /**
+     * The decision for a call that is ringing right now. [decided] hears it at once, before the slower work of
+     * writing history and looking up the place, because the phone stays silent until then.
+     */
+    fun screen(raw: String?, verificationFailed: Boolean, now: Long = System.currentTimeMillis(), decided: (Action) -> Unit = {}): Caller {
+        val policy = app.prefs.policy.let { if (app.prefs.pausedUntil > now) it.copy(enabled = false) else it }
         val (base, name) = facts(raw, null, db.rules())
         val key = base.number?.key.orEmpty()
+        val dialled = runCatching { app.phonebook.dialledSince(now - 2 * DAY) }.getOrDefault(emptyList())
         val cal = Calendar.getInstance().apply { timeInMillis = now }
         val f = base.copy(
             verificationFailed = verificationFailed,
             repeated = key.isNotEmpty() && db.seenSince(key, now - REPEAT_WINDOW),
-            emergencyRecent = runCatching { app.phonebook.emergencyCallSince(now - DAY) }.getOrDefault(false),
+            emergencyRecent = dialled.any { (n, time) -> time >= now - DAY && app.phonebook.isEmergency(n) },
+            dialled = key.isNotEmpty() && dialled.any { (n, _) -> n == key || app.numbers.key(n) == key },
             minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE),
         )
         val v = app.core().decider.decide(f, policy)
+        decided(v.action)
         db.recordSeen(key, now, v)
         return Caller(raw, f.number, name, v, f.number?.let(app.numbers::describe).orEmpty(), f.number?.let { db.person(it.key) }, f.isContact)
+    }
+
+    /** Android shows the call-screening app outgoing calls too. Lite has no other way to know about them. */
+    fun recordOutgoing(raw: String, now: Long = System.currentTimeMillis()) {
+        if ('*' in raw || '#' in raw) return
+        db.recordSeen(app.numbers.key(raw) ?: return, now, Verdict(Action.ALLOW, Risk.KNOWN, ""), outgoing = true)
     }
 
     private fun facts(raw: String?, contactNames: Map<String, String>?, rules: List<Rule>): Pair<Facts, String?> {

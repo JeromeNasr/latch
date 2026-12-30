@@ -27,6 +27,9 @@ class Prefs(context: Context) {
     /** Unknown caller to ask about once the call ends. */
     var pendingAsk get() = sp.getString("pendingAsk", "")!!; set(v) = set("pendingAsk", v)
 
+    /** Blocking is off until this moment, then comes back by itself. */
+    var pausedUntil get() = sp.getLong("pausedUntil", 0); set(v) = set("pausedUntil", v)
+
     var policy: Policy
         get() = Policy(
             enabled = flag("p.enabled", true),
@@ -76,5 +79,5 @@ class Prefs(context: Context) {
 
     private val ints = setOf("theme", "p.minReports", "p.quietStart", "p.quietEnd")
     private val strings = setOf("region", "p.mine")
-    private val transient = setOf("setupDone", "pendingAsk")
+    private val transient = setOf("setupDone", "pendingAsk", "pausedUntil")
 }
