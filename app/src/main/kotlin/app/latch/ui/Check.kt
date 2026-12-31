@@ -26,7 +26,7 @@ fun CheckScreen(shared: String, back: () -> Unit, go: (String) -> Unit) {
             if (text.isBlank()) return@Column
             // Nobody told us who sent it, so nothing is said about the sender.
             val v = remember(text) { SmsClassifier.classify(text, isContact = false, isPhoneNumber = false) }
-            val callers by load(text) { app.numbers.findIn(text).map { app.directory.identify(it.key) } }
+            val callers by load(text) { val known = app.directory.known(null); app.numbers.findIn(text).map { app.directory.identify(it.key, known) } }
             val badNumber = callers.orEmpty().any { it.risk >= Risk.SUSPICIOUS }
             val scam = v.kind == SmsKind.SPAM; val worry = scam || v.reasons.isNotEmpty() || badNumber
             val ink = if (scam) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface

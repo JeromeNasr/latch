@@ -1,0 +1,5 @@
+<resources>
+    <string name="sc_keypad">Keypad</string>
+    <string name="sc_check">Check a message</string>
+    <string name="sc_protection">Protection</string>
+</resources>

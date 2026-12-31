@@ -30,6 +30,13 @@ The release build is signed when `keystore/latch.jks` and `keystore/signing.prop
 - `app/data/`: local storage and read-only access to contacts, calls and texts.
 - `app/ui/`: the screens.
 
+## Staying fast
+
+- Working out a phone number (country, validity, place) is by far the slowest thing the app does. `Numbers` remembers each answer, and `Kept` saves the ones for contacts and recent callers in the app's private cache, so a start doesn't repeat them.
+- Anything done per row of a list takes a `Directory.Known`, which reads rules, names and settings once for the whole list.
+- `ScreeningService` answers Android as soon as nothing left to check could change the answer. Writing history comes after.
+- `app/src/main/baseline-prof.txt` tells Android which code to compile ahead of time. Add new packages there.
+
 ## Rules that must stay true
 
 1. No INTERNET permission. A test and the manifest both enforce it.

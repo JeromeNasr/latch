@@ -25,9 +25,9 @@ class Thread(val sender: String, val caller: Caller, val last: Text, val verdict
 fun senderKey(app: LatchApp, sender: String) = app.numbers.key(sender) ?: sender
 
 fun loadThreads(app: LatchApp): List<Thread> {
-    val names = app.phonebook.nameIndex(); val rules = app.db.rules()
+    val known = app.directory.known()
     return app.phonebook.texts().groupBy { senderKey(app, it.sender) }.map { (key, texts) ->
-        val id = app.directory.identify(texts[0].sender, names, rules)
+        val id = app.directory.identify(texts[0].sender, known)
         // Business senders like "MYBANK" have a name but no number.
         val caller = if (id.number == null) id.copy(name = texts[0].sender, verdict = Verdict(Action.ALLOW, Risk.KNOWN, "")) else id
         val latest = texts.firstOrNull { it.incoming } ?: texts[0]
@@ -52,7 +52,7 @@ fun TextsScreen(go: (String) -> Unit) {
         }
         val list = threads?.filter { it.verdict.kind == kind }
         when {
-            list == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            list == null -> Loading("Reading your texts…")
             list.isEmpty() -> Empty("Nothing under ${kind.title.lowercase()}", "New texts are sorted here as they arrive.")
             else -> LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(list) { t ->

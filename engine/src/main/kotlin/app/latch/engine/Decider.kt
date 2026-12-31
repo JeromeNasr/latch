@@ -7,18 +7,17 @@ enum class Mark { NONE, BLOCKED, ALLOWED }
 enum class RuleType(val title: String) { PREFIX("Starts with"), CONTAINS("Contains"), WILDCARD("Matches pattern") }
 
 data class Rule(val id: Long, val type: RuleType, val pattern: String, val note: String = "") {
+    private val p by lazy(LazyThreadSafetyMode.PUBLICATION) { pattern.filter { it.isDigit() || it == '+' || it == '*' || it == '#' || it == '?' } }
+    private val rx by lazy(LazyThreadSafetyMode.PUBLICATION) { Regex(p.map { c -> when (c) { '*' -> ".*"; '#', '?' -> "\\d"; '+' -> "\\+"; else -> c.toString() } }.joinToString("")) }
+
     /** Patterns are typed by hand, so a prefix may be written nationally ("0162") or internationally ("+33162"). */
     fun matches(number: CallerNumber, numbers: Numbers): Boolean {
-        val forms = forms(number, numbers)
-        val p = pattern.filter { it.isDigit() || it == '+' || it == '*' || it == '#' || it == '?' }
         if (p.none { it.isDigit() }) return false
+        val forms = forms(number, numbers)
         return when (type) {
             RuleType.PREFIX -> forms.any { it.startsWith(p) } || (p.startsWith("00") && number.key.startsWith("+" + p.drop(2)))
             RuleType.CONTAINS -> number.key.contains(p)
-            RuleType.WILDCARD -> {
-                val rx = Regex(p.map { c -> when (c) { '*' -> ".*"; '#', '?' -> "\\d"; '+' -> "\\+"; else -> c.toString() } }.joinToString(""))
-                forms.any { rx.matches(it) }
-            }
+            RuleType.WILDCARD -> forms.any { rx.matches(it) }
         }
     }
 

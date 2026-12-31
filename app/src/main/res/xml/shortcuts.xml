@@ -1,0 +1,17 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="keypad" android:icon="@drawable/ic_sc_keypad" android:shortcutShortLabel="@string/sc_keypad">
+        <intent android:action="android.intent.action.MAIN" android:targetPackage="app.latch" android:targetClass="app.latch.MainActivity">
+            <extra android:name="open" android:value="keypad" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="check" android:icon="@drawable/ic_sc_check" android:shortcutShortLabel="@string/sc_check">
+        <intent android:action="android.intent.action.MAIN" android:targetPackage="app.latch" android:targetClass="app.latch.MainActivity">
+            <extra android:name="open" android:value="check" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="protection" android:icon="@drawable/ic_sc_protection" android:shortcutShortLabel="@string/sc_protection">
+        <intent android:action="android.intent.action.MAIN" android:targetPackage="app.latch" android:targetClass="app.latch.MainActivity">
+            <extra android:name="open" android:value="protection" />
+        </intent>
+    </shortcut>
+</shortcuts>

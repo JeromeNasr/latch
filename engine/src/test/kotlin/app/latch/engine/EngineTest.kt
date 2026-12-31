@@ -9,6 +9,22 @@ class NumbersTest {
     @Test fun `all spellings give one key`() {
         for (s in listOf("06 12 34 56 78", "+33612345678", "0033 6 12 34 56 78", "+33 (0)6 12 34 56 78")) assertEquals(s, "+33612345678", fr.key(s))
     }
+    /** The quick ways must agree with working a number out in full, straight from the library. */
+    @Test fun `quick keys match the full rules`() {
+        val util = com.google.i18n.phonenumbers.PhoneNumberUtil.getInstance(); val e164 = com.google.i18n.phonenumbers.PhoneNumberUtil.PhoneNumberFormat.E164
+        val r = java.util.Random(7); val samples = LinkedHashSet<String>()
+        for (region in util.supportedRegions) for (type in listOf("MOBILE", "FIXED_LINE")) util.getExampleNumberForType(region, com.google.i18n.phonenumbers.PhoneNumberUtil.PhoneNumberType.valueOf(type))?.let {
+            samples += util.format(it, e164); samples += util.format(it, e164).drop(1); samples += util.format(it, com.google.i18n.phonenumbers.PhoneNumberUtil.PhoneNumberFormat.NATIONAL)
+        }
+        repeat(1500) { samples += (1..7 + r.nextInt(8)).joinToString("") { r.nextInt(10).toString() } }
+        for (home in listOf("US", "CA", "FR", "IN", "GB", "IT")) { val quick = Numbers(home); val full = Numbers(home); for (raw in samples) {
+            val digits = raw.filter(Char::isDigit); if (digits.length <= 6) continue
+            var p = try { util.parse(raw, home) } catch (_: com.google.i18n.phonenumbers.NumberParseException) { null }
+            if (p != null && !util.isValidNumber(p) && digits.length >= 10 && digits[0] != '0' && '+' !in raw) try { util.parse("+$digits", null).takeIf(util::isValidNumber)?.let { p = it } } catch (_: com.google.i18n.phonenumbers.NumberParseException) {}
+            val key = p?.let { util.format(it, e164) } ?: digits
+            assertEquals("$home $raw", key, quick.key(raw)); val n = full.parse(raw)!!; assertEquals("$home $raw", key, n.key); assertEquals("$home $raw", p != null && util.isValidNumber(p), n.valid)
+        } }
+    }
     @Test fun `short codes survive`() { assertEquals("611", fr.key("611")); assertEquals("36105", fr.key("36105")) }
     @Test fun `blank and letters only are null`() { assertNull(fr.parse("")); assertNull(fr.parse(null)); assertNull(fr.parse("AMAZON")) }
     @Test fun `foreign number without plus is understood`() {

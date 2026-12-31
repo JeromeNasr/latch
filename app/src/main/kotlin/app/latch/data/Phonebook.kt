@@ -95,11 +95,26 @@ class Phonebook(private val context: Context) {
     }
 
     /** Contact names keyed by canonical number, for labelling long lists without a lookup per row. */
-    fun nameIndex(): Map<String, String> {
+    @Synchronized fun nameIndex(): Map<String, String> {
         val numbers = context.latch.numbers; val people = contacts()
         keptNames?.let { (n, map) -> if (n === numbers && kept != null) return map }
-        return people.mapNotNull { c -> numbers.key(c.number)?.let { it to c.name } }.toMap().also { keptNames = numbers to it }
+        val known = HashMap<String, String>(people.size * 2)
+        for (l in keys.read(numbers.home)) { val at = l.lastIndexOf('\t'); if (at > 0) known[l.substring(0, at)] = l.substring(at + 1) }
+        val now = HashMap<String, String>(people.size * 2); val names = HashMap<String, String>(people.size * 2)
+        for (c in people) {
+            val key = now.getOrPut(c.number) { known[c.number] ?: numbers.key(c.number).orEmpty() }
+            if (key.isNotEmpty()) names[key] = c.name
+        }
+        if (now != known) keys.write(numbers.home, now.map { (raw, key) -> "$raw\t$key" })
+        keptNames = numbers to names
+        return names
     }
+
+    /** False until the address book has been worked through once, which takes a while the very first time. */
+    val indexed get() = keptNames != null || keys.exists
+
+    /** How each number in the address book reads in its canonical form. */
+    private val keys = Kept(context, "numbers")
 
     /** Emergency numbers used in many countries, in case the phone can't say. The phone's own list covers the rest. */
     private companion object { val EMERGENCY = setOf("112", "911", "999", "000") }

@@ -5,6 +5,9 @@ import app.latch.engine.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.Locale
+import java.util.concurrent.FutureTask
+import kotlin.concurrent.thread
 
 /** One caller, as shown anywhere in the app. */
 data class Caller(
@@ -25,34 +28,70 @@ data class Caller(
 class Directory(private val app: LatchApp) {
     private val db get() = app.db
 
-    fun identify(raw: String?, contactNames: Map<String, String>? = null, rules: List<Rule> = db.rules(), cachedName: String? = null): Caller {
-        val (f, name) = facts(raw, contactNames, rules)
-        val v = app.core().decider.decide(f, app.prefs.policy.copy(enabled = false))
-        return Caller(raw, f.number, name ?: cachedName?.takeIf { it.isNotBlank() }, v, f.number?.let(app.numbers::describe).orEmpty(),
-            f.number?.let { db.person(it.key) }, f.isContact)
+    /** Everything that is the same for every caller, read once before going through a list of them. */
+    class Known(val names: Map<String, String>?, val rules: List<Rule>, val people: Map<String, Person>, val policy: Policy, val spamLists: Boolean, val nameLists: Boolean)
+
+    private val callers = Kept(app, "callers")
+    @Volatile private var recalled: Numbers? = null
+    private val about get() = "${app.numbers.home} ${Locale.getDefault()}"
+    private var saved = emptySet<String>()
+
+    /** Takes back what was worked out about recent callers before the last restart. */
+    @Synchronized private fun recall() {
+        val numbers = app.numbers; if (recalled === numbers) return
+        val lines = callers.read(about); numbers.recall(lines)
+        saved = lines.mapTo(HashSet()) { it.substringBefore('\t') }; recalled = numbers
     }
+    @Synchronized fun keep(raws: Set<String>) {
+        val numbers = app.numbers; val real = raws.filterTo(HashSet()) { numbers.parse(it) != null }
+        if (saved == real) return
+        callers.write(about, numbers.export(real)); saved = real
+    }
+
+    fun known(names: Map<String, String>? = app.phonebook.nameIndex()): Known {
+        recall()
+        val lists = db.lists()
+        return Known(names, db.rules(), db.people().associateBy { it.key }, app.prefs.policy.copy(enabled = false), lists.any { it.kind == ListKind.SPAM }, lists.any { it.kind == ListKind.NAMES })
+    }
+
+    /** [placeAnyway] false skips looking up where a number is from when its owner's name is known. */
+    fun identify(raw: String?, known: Known = known(null), cachedName: String? = null, placeAnyway: Boolean = true): Caller {
+        val core = app.core(); val n = core.numbers.parse(raw)
+        val person = n?.let { known.people[it.key] }
+        val (f, found) = facts(raw, n, person, known.rules, known.spamLists, known.nameLists) { if (known.names != null) known.names[n!!.key] else contactName(raw) }
+        val name = found ?: cachedName?.takeIf { it.isNotBlank() }
+        val place = if (n != null && (name == null || placeAnyway)) core.numbers.describe(n) else ""
+        return Caller(raw, n, name, core.decider.decide(f, known.policy), place, person, f.isContact)
+    }
+
+    private fun contactName(raw: String?) = if (raw == null) null else runCatching { app.phonebook.contactName(raw) }.getOrNull()
 
     /**
      * The decision for a call that is ringing right now. [decided] hears it at once, before the slower work of
      * writing history and looking up the place, because the phone stays silent until then.
      */
     fun screen(raw: String?, verificationFailed: Boolean, now: Long = System.currentTimeMillis(), decided: (Action) -> Unit = {}): Caller {
+        // The address book is another app that may have to start first, so ask it while the number is being worked out here.
+        val contact = FutureTask { contactName(raw) }.also { thread(isDaemon = true, block = it::run) }
         val policy = app.prefs.policy.let { if (app.prefs.pausedUntil > now) it.copy(enabled = false) else it }
-        val (base, name) = facts(raw, null, db.rules())
-        val key = base.number?.key.orEmpty()
-        val dialled = runCatching { app.phonebook.dialledSince(now - 2 * DAY) }.getOrDefault(emptyList())
+        val core = app.core(); val n = core.numbers.parse(raw); val key = n?.key.orEmpty()
+        val person = n?.let { db.person(it.key) }
+        val (known, name) = facts(raw, n, person, db.rules()) { contact.get() }
         val cal = Calendar.getInstance().apply { timeInMillis = now }
+        val base = known.copy(verificationFailed = verificationFailed, minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE))
+        // What follows can only let more calls through. One that may ring already needn't wait for it.
+        val rings = core.decider.decide(base, policy).action == Action.ALLOW
+        if (rings) decided(Action.ALLOW)
+        val dialled = runCatching { app.phonebook.dialledSince(now - 2 * DAY) }.getOrDefault(emptyList()).distinctBy { it.first }
         val f = base.copy(
-            verificationFailed = verificationFailed,
             repeated = key.isNotEmpty() && db.seenSince(key, now - REPEAT_WINDOW),
             emergencyRecent = dialled.any { (n, time) -> time >= now - DAY && app.phonebook.isEmergency(n) },
-            dialled = key.isNotEmpty() && dialled.any { (n, _) -> n == key || app.numbers.key(n) == key },
-            minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE),
+            dialled = key.isNotEmpty() && dialled.any { (n, _) -> n == key || core.numbers.key(n) == key },
         )
-        val v = app.core().decider.decide(f, policy)
-        decided(v.action)
+        val v = core.decider.decide(f, policy).let { if (rings) it.copy(action = Action.ALLOW) else it }
+        if (!rings) decided(v.action)
         db.recordSeen(key, now, v)
-        return Caller(raw, f.number, name, v, f.number?.let(app.numbers::describe).orEmpty(), f.number?.let { db.person(it.key) }, f.isContact)
+        return Caller(raw, n, name, v, n?.let(core.numbers::describe).orEmpty(), person, f.isContact)
     }
 
     /** Android shows the call-screening app outgoing calls too. Lite has no other way to know about them. */
@@ -61,18 +100,15 @@ class Directory(private val app: LatchApp) {
         db.recordSeen(app.numbers.key(raw) ?: return, now, Verdict(Action.ALLOW, Risk.KNOWN, ""), outgoing = true)
     }
 
-    private fun facts(raw: String?, contactNames: Map<String, String>?, rules: List<Rule>): Pair<Facts, String?> {
-        val numbers = app.numbers
-        val n = numbers.parse(raw)
+    private fun facts(raw: String?, n: CallerNumber?, person: Person?, rules: List<Rule>, spamLists: Boolean = true, nameLists: Boolean = true, contactName: () -> String?): Pair<Facts, String?> {
         // Business senders such as "MYBANK" have no digits but are not hidden numbers.
         if (n == null) return Facts(null) to null
-        val contact = if (contactNames != null) contactNames[n.key] else runCatching { app.phonebook.contactName(raw!!) }.getOrNull()
-        val person = db.person(n.key)
-        val hit = n.packed?.let(db::spamHit)
+        val contact = contactName()
+        val hit = if (spamLists) n.packed?.let(db::spamHit) else null
         val given = person?.name?.takeIf { it.isNotBlank() }
-        val listed = if (contact == null && given == null) n.packed?.let(db::directoryName) else null
+        val listed = if (contact == null && given == null && nameLists) n.packed?.let(db::directoryName) else null
         val name = contact ?: given ?: listed
-        return Facts(n, contact != null, given != null, listed != null, person?.mark ?: Mark.NONE, rules.firstOrNull { it.matches(n, numbers) }, hit) to name
+        return Facts(n, contact != null, given != null, listed != null, person?.mark ?: Mark.NONE, rules.firstOrNull { it.matches(n, app.numbers) }, hit) to name
     }
 
     fun mark(key: String, mark: Mark) { db.mark(key, mark); app.changed() }

@@ -1,0 +1,11 @@
+# What Android should compile ahead of time, besides the drawing library's own list.
+# Without this, everything Latch does while a call is ringing or its screens open runs uncompiled.
+HSPLapp/latch/**->**(**)**
+Lapp/latch/**;
+HSPLcom/google/i18n/phonenumbers/**->**(**)**
+Lcom/google/i18n/phonenumbers/**;
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;
+HSPLkotlin/collections/**->**(**)**
+HSPLkotlin/text/**->**(**)**
+HSPLkotlin/sequences/**->**(**)**

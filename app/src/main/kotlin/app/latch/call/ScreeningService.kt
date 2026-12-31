@@ -14,6 +14,7 @@ import app.latch.latch
 import app.latch.lite
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Android asks this service about every incoming call before the phone rings.
@@ -21,6 +22,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class ScreeningService : CallScreeningService() {
     private val main = Handler(Looper.getMainLooper())
+
+    /** Android starts this service just before it asks about a call. Use that moment to read what the answer needs. */
+    override fun onCreate() {
+        super.onCreate()
+        thread(isDaemon = true) { try { applicationContext.latch.run { numbers.warmUp(); db.rules(); prefs.policy } } catch (e: Exception) { Log.w("Latch", "Could not prepare", e) } }
+    }
 
     override fun onScreenCall(details: Call.Details) {
         if (details.callDirection != Call.Details.DIRECTION_INCOMING) {

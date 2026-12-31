@@ -140,7 +140,7 @@ fun RulesScreen(back: () -> Unit, go: (String) -> Unit) {
 @Composable
 fun PeopleScreen(back: () -> Unit, go: (String) -> Unit) {
     val app = LocalContext.current.latch
-    val people by load { val names = app.phonebook.nameIndex(); val rules = app.db.rules(); app.db.people().filter { it.mark != Mark.NONE }.map { app.directory.identify(it.key, names, rules) } }
+    val people by load { val known = app.directory.known(); app.db.people().filter { it.mark != Mark.NONE }.map { app.directory.identify(it.key, known) } }
     Page("Blocked and allowed", back, actions = { TextButton({ go("newblock") }) { Text("Block number") } }) {
         val list = people ?: return@Page
         if (list.isEmpty()) Empty("No numbers yet", "Block a number here, or open any call and choose Block this number.", "Block number") { go("newblock") }

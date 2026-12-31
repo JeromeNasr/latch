@@ -34,23 +34,26 @@ class CallItem(val caller: Caller, val type: Int, val time: Long, val count: Int
 
 private enum class Show(val title: String) { ALL("All"), MISSED("Missed"), UNKNOWN("Unknown"), STOPPED("Stopped") }
 
-fun loadCalls(app: LatchApp): List<CallItem> {
-    val names = app.phonebook.nameIndex(); val rules = app.db.rules()
+/** The newest calls alone, for the very first start, when going through the whole address book takes a while. */
+fun loadNewest(app: LatchApp): List<CallItem>? = if (app.phonebook.indexed) null else loadCalls(app, 25, app.directory.known(null))
+
+fun loadCalls(app: LatchApp, limit: Int = 600, known: Directory.Known = app.directory.known()): List<CallItem> {
     val cache = HashMap<String, Caller>()
     val out = ArrayList<CallItem>()
-    for (c in app.phonebook.calls(600)) {
-        val caller = cache.getOrPut(c.number.orEmpty()) { app.directory.identify(c.number, names, rules, c.cachedName) }
+    for (c in app.phonebook.calls(limit)) {
+        val caller = cache.getOrPut(c.number.orEmpty()) { app.directory.identify(c.number, known, c.cachedName, placeAnyway = false) }
         val last = out.lastOrNull()
         if (last != null && last.caller.key == caller.key && last.type == c.type && last.caller.number != null) out[out.lastIndex] = CallItem(caller, c.type, last.time, last.count + 1, null)
         else out += CallItem(caller, c.type, c.time, 1, null)
     }
+    if (limit >= 600) app.directory.keep(cache.keys)
     return out
 }
 
 fun loadStopped(app: LatchApp): List<CallItem> {
-    val names = app.phonebook.nameIndex(); val rules = app.db.rules()
+    val known = app.directory.known()
     return app.db.seen().filter { it.action != Action.ALLOW }.take(300).map {
-        CallItem(app.directory.identify(it.key, names, rules), Calls.BLOCKED_TYPE, it.time, 1, (if (it.action == Action.SILENCE) "Silenced" else "Blocked") + ": " + it.reason)
+        CallItem(app.directory.identify(it.key, known, placeAnyway = false), Calls.BLOCKED_TYPE, it.time, 1, (if (it.action == Action.SILENCE) "Silenced" else "Blocked") + ": " + it.reason)
     }
 }
 
@@ -64,7 +67,9 @@ fun CallsScreen(go: (String) -> Unit) {
     val context = LocalContext.current; val app = context.latch
     var query by rememberSaveable { mutableStateOf("") }
     var show by rememberSaveable { mutableStateOf(Show.ALL) }
-    val calls by load { loadCalls(app) }
+    val newest by load { if (app.shownCalls == null) loadNewest(app) else null }
+    val all by load(start = app.shownCalls) { loadCalls(app).also { app.shownCalls = it } }
+    val calls = all ?: newest
     val stopped by load(show == Show.STOPPED) { if (show == Show.STOPPED) loadStopped(app) else null }
     val contacts by load { app.phonebook.contacts() }
     val ready by load { context.isScreeningApp() }
@@ -86,14 +91,18 @@ fun CallsScreen(go: (String) -> Unit) {
             val missed = !context.lite || calls.orEmpty().any { it.type == Calls.MISSED_TYPE || it.type == Calls.REJECTED_TYPE }
             Show.entries.filter { it != Show.MISSED || missed }.forEach { FilterChip(show == it, { show = it }, { Text(it.title) }) }
         }
-        val list = when (show) {
-            Show.ALL -> calls
-            Show.MISSED -> calls?.filter { it.type == Calls.MISSED_TYPE || it.type == Calls.REJECTED_TYPE }
-            Show.UNKNOWN -> calls?.filter { it.caller.name == null }
-            Show.STOPPED -> stopped
+        val list = remember(show, calls, stopped) {
+            when (show) {
+                Show.ALL -> calls
+                Show.MISSED -> calls?.filter { it.type == Calls.MISSED_TYPE || it.type == Calls.REJECTED_TYPE }
+                Show.UNKNOWN -> calls?.filter { it.caller.name == null }
+                Show.STOPPED -> stopped
+            }
         }
+        val rows = remember(list) { list?.withDays().orEmpty() }
+        val clock = remember { android.text.format.DateFormat.getTimeFormat(context) }
         when {
-            list == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            list == null -> Loading("Reading your calls…")
             show != Show.STOPPED && !context.lite && !context.has(READ_CALL_LOG) -> Empty("Your call list goes here", "Latch needs permission to read the call log. It stays on this phone.", "Finish setup") { go("setup") }
             list.isEmpty() -> when (show) {
                 Show.STOPPED -> Empty("Nothing stopped yet", "Calls that Latch blocks or silences are listed here with the reason, so you can undo a mistake.")
@@ -101,7 +110,7 @@ fun CallsScreen(go: (String) -> Unit) {
                 else -> Empty("No calls here", if (context.lite) "Calls appear here from the moment you set Latch up." else "Calls appear as soon as you make or receive one.")
             }
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(list.withDays()) { i ->
+                items(rows, contentType = { it is CallItem }) { i ->
                     if (i !is CallItem) { DayTitle(context.dayName(i as java.time.LocalDate)); return@items }
                     val c = i.caller
                     val what = i.stopped ?: when {
@@ -109,7 +118,7 @@ fun CallsScreen(go: (String) -> Unit) {
                         c.name == null && c.place.isNotBlank() -> "${typeName(i.type)}, ${c.place}"
                         else -> typeName(i.type)
                     }
-                    CallerRow(c, what, context.clock(i.time), alert = i.type == Calls.MISSED_TYPE, count = i.count) { go("number:${c.key}") }
+                    CallerRow(c, what, clock.format(i.time), alert = i.type == Calls.MISSED_TYPE, count = i.count, quick = true) { go("number:${c.key}") }
                 }
             }
         }
@@ -130,15 +139,16 @@ private fun DayTitle(text: String) = Text(text, Modifier.padding(start = 16.dp, 
 private fun SearchResults(query: String, calls: List<CallItem>, contacts: List<Contact>, go: (String) -> Unit) {
     val app = LocalContext.current.latch
     val results by load(query, calls, contacts) {
+        // Typing the next letter cancels this one before it has cost anything.
+        kotlinx.coroutines.delay(80)
         val digits = query.filter { it.isDigit() }
         fun hit(name: String?, number: String) = name?.contains(query.trim(), true) == true || (digits.length >= 3 && number.filter { it.isDigit() }.contains(digits.trimStart('0')))
-        val rules = app.db.rules(); val names = app.phonebook.nameIndex()
         val keys = LinkedHashSet<String>()
         app.numbers.parse(query)?.takeIf { digits.length >= 3 }?.let { keys += it.key }
         contacts.filter { hit(it.name, it.number) }.take(40).mapNotNullTo(keys) { app.numbers.key(it.number) }
         app.db.people().filter { hit(it.name, it.key) || it.note.contains(query.trim(), true) }.take(40).mapTo(keys) { it.key }
         calls.map { it.caller }.filter { hit(it.name, it.key) && it.key.isNotEmpty() }.take(40).mapTo(keys) { it.key }
-        keys.map { app.directory.identify(it, names, rules) }
+        val known = app.directory.known(); keys.map { app.directory.identify(it, known) }
     }
     val list = results ?: return
     if (list.isEmpty()) Empty("No match for “$query”", "Search covers your contacts, names you saved, notes and past calls. Type a full number to look it up.")
@@ -212,7 +222,12 @@ fun KeypadScreen(go: (String) -> Unit) {
     val context = LocalContext.current; val app = context.latch
     var typed by rememberSaveable { mutableStateOf("") }
     val contacts by load { app.phonebook.contacts() }
-    val matches = remember(typed, contacts) { if (typed.isEmpty()) emptyList() else contacts.orEmpty().filter { T9.matches(typed, it.name, it.number) }.distinctBy { it.number.filter(Char::isDigit) }.take(20) }
+    val entries by load(contacts) { contacts.orEmpty().map { it to T9.Entry(it.name, it.number) } }
+    val found by load(typed, entries) {
+        val q = T9.dialled(typed)
+        if (q.isEmpty()) emptyList() else entries.orEmpty().asSequence().filter { it.second.matches(q) }.map { it.first }.distinctBy { it.number.filter(Char::isDigit) }.take(20).toList()
+    }
+    val matches = if (typed.isEmpty()) emptyList() else found.orEmpty()
     val place by load(typed) { if (typed.length < 5) "" else app.numbers.parse(typed)?.let(app.numbers::describe).orEmpty() }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {

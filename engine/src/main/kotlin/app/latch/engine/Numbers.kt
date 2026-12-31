@@ -28,28 +28,51 @@ class Numbers(homeRegion: String) {
     val home: String = homeRegion.uppercase(Locale.ROOT).ifBlank { "US" }
     private val util = PhoneNumberUtil.getInstance()
 
+    /** The same callers come up again and again in lists, and working a number out is slow. */
+    private val parsed = java.util.concurrent.ConcurrentHashMap<String, CallerNumber>()
+
+    /** Reads the rules for the home country ahead of time, so the first call doesn't have to wait for it. */
+    fun warmUp() { util.getExampleNumber(home)?.let { parse(util.format(it, PhoneNumberFormat.E164)) } }
+
     fun parse(raw: String?, region: String = home): CallerNumber? {
         if (raw.isNullOrBlank()) return null
+        if (region != home) return workOut(raw, region)
+        parsed[raw]?.let { return it }
+        if (parsed.size > 3000) parsed.clear()
+        return workOut(raw, home)?.also { parsed[raw] = it }
+    }
+
+    /** Reads what was written as a number, without judging it. Null when it can't be one. */
+    private fun read(raw: String, digits: String, region: String): com.google.i18n.phonenumbers.Phonenumber.PhoneNumber? = try {
+        val p = util.parse(raw, region)
+        // Some carriers deliver foreign numbers without the "+". Try that reading before calling a number fake.
+        if (digits.length >= 10 && digits[0] != '0' && '+' !in raw && !util.isValidNumberForRegion(p, region) && !util.isValidNumber(p))
+            try { util.parse("+$digits", null).takeIf(util::isValidNumber) ?: p } catch (_: NumberParseException) { p }
+        else p
+    } catch (_: NumberParseException) { null }
+
+    private fun workOut(raw: String, region: String): CallerNumber? {
         val digits = raw.filter { it.isDigit() }
         if (digits.isEmpty()) return null
         if (digits.length <= 6 && !raw.trim().startsWith("+")) return CallerNumber(digits, null, true, digits)
-        return try {
-            var p = util.parse(raw, region)
-            // Some carriers deliver foreign numbers without the "+". Try that reading before calling a number fake.
-            if (!util.isValidNumber(p) && digits.length >= 10 && digits[0] != '0' && '+' !in raw) {
-                try { util.parse("+$digits", null).takeIf(util::isValidNumber)?.let { p = it } } catch (_: NumberParseException) {}
-            }
-            val key = util.format(p, PhoneNumberFormat.E164)
-            val valid = util.isValidNumber(p)
-            val where = util.getRegionCodeForNumber(p) ?: util.getRegionCodeForCountryCode(p.countryCode).takeIf { it != "ZZ" && it != "001" }
-            val format = if (where == home) PhoneNumberFormat.NATIONAL else PhoneNumberFormat.INTERNATIONAL
-            CallerNumber(key, where, valid, util.format(p, format))
-        } catch (_: NumberParseException) {
-            CallerNumber(digits, null, false, raw.trim())
-        }
+        val p = read(raw, digits, region) ?: return CallerNumber(digits, null, false, raw.trim())
+        val key = util.format(p, PhoneNumberFormat.E164)
+        val found = util.getRegionCodeForNumber(p)
+        val valid = found != null && util.isValidNumberForRegion(p, found)
+        val where = found ?: util.getRegionCodeForCountryCode(p.countryCode).takeIf { it != "ZZ" && it != "001" }
+        val format = if (where == home) PhoneNumberFormat.NATIONAL else PhoneNumberFormat.INTERNATIONAL
+        return CallerNumber(key, where, valid, util.format(p, format))
     }
 
-    fun key(raw: String?): String? = parse(raw)?.key
+    /** Only the storage key. Much quicker than [parse], for going through a whole address book. */
+    fun key(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        parsed[raw]?.let { return it.key }
+        val digits = raw.filter { it.isDigit() }
+        if (digits.isEmpty()) return null
+        if (digits.length <= 6 && !raw.trim().startsWith("+")) return digits
+        return read(raw, digits, home)?.let { util.format(it, PhoneNumberFormat.E164) } ?: digits
+    }
 
     /** Phone numbers written anywhere in a message. */
     fun findIn(text: String): List<CallerNumber> = try {
@@ -94,7 +117,25 @@ class Numbers(homeRegion: String) {
         else -> ""
     }
 
-    fun isPremiumRate(number: CallerNumber): Boolean = number.isInternational && try {
-        util.getNumberType(util.parse(number.key, null)) == PhoneNumberType.PREMIUM_RATE
-    } catch (_: Exception) { false }
+    private val premium = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    fun isPremiumRate(number: CallerNumber): Boolean = number.isInternational && premium.getOrPut(number.key) {
+        try { util.getNumberType(util.parse(number.key, null)) == PhoneNumberType.PREMIUM_RATE } catch (_: Exception) { false }
+    }
+
+    /** Everything worked out about these numbers, one per line, for [recall] to take back after a restart. */
+    fun export(raws: Collection<String>, locale: Locale = Locale.getDefault()): List<String> = raws.mapNotNull { raw ->
+        val n = parsed[raw] ?: return@mapNotNull null
+        val fields = listOf(raw, n.key, n.region.orEmpty(), if (n.valid) "1" else "", n.pretty, premium[n.key]?.let { if (it) "1" else "0" }.orEmpty(), places["$locale ${n.key}"] ?: "?")
+        if (fields.any { f -> f.any { it < ' ' } }) null else fields.joinToString("\t")
+    }
+
+    fun recall(lines: List<String>, locale: Locale = Locale.getDefault()) {
+        for (l in lines) {
+            val f = l.split('\t'); if (f.size != 7 || f[0].isBlank() || f[1].isBlank()) continue
+            parsed.putIfAbsent(f[0], CallerNumber(f[1], f[2].ifEmpty { null }, f[3] == "1", f[4]))
+            if (f[5].isNotEmpty()) premium.putIfAbsent(f[1], f[5] == "1")
+            if (f[6] != "?") places.putIfAbsent("$locale ${f[1]}", f[6])
+        }
+    }
 }

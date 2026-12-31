@@ -88,6 +88,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Pages that home screen shortcuts may open. */
+private val SHORTCUTS = setOf("keypad", "check", "protection")
+
 private class Tab(val route: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 private val allTabs = listOf(Tab("calls", "Calls", Icons.Filled.Call), Tab("keypad", "Keypad", KeypadIcon), Tab("texts", "Texts", Icons.Filled.Email), Tab("protection", "Protection", Icons.Filled.Lock))
 
@@ -106,6 +109,7 @@ fun Root(intent: Intent?, consumed: () -> Unit, import: (Uri, ListKind) -> Unit,
             val key = if (onlyNumber) app.numbers.key(text) else null
             stack.add(if (key != null) "number:$key" else "check:" + text.take(5000))
         }
+        i.getStringExtra("open")?.let { if (app.prefs.setupDone && it in SHORTCUTS && stack.last() != it) { stack.clear(); stack.add("calls"); stack.add(it) } }
         @Suppress("DEPRECATION")
         offered = if (i.action == Intent.ACTION_VIEW) i.data else if (i.action == Intent.ACTION_SEND) i.getParcelableExtra(Intent.EXTRA_STREAM) else null
         consumed()

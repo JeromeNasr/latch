@@ -15,6 +15,7 @@ import android.net.Uri
 import android.provider.CallLog.Calls
 import android.telephony.TelephonyManager
 import android.view.View
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import app.latch.call.*
@@ -204,6 +205,45 @@ class LogicTest {
         app.contentResolver.notifyChange(android.provider.ContactsContract.Contacts.CONTENT_URI, null); shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals("Maya Lind", app.phonebook.nameIndex()[FRIEND])
     }
+    @Test fun `address book is worked through once and kept for the next start`() {
+        val file = File(app.cacheDir, "numbers"); file.delete()
+        val fresh = Phonebook(app); assertFalse(fresh.indexed); assertNotNull(loadNewest(app)); assertEquals("Maya Okafor", fresh.nameIndex()[FRIEND]); assertTrue(fresh.indexed); assertNull(loadNewest(app))
+        file.writeText(file.readText().replace(FRIEND, "+14155550000")) // proves that the kept answer is used
+        assertEquals("Maya Okafor", Phonebook(app).nameIndex()["+14155550000"])
+        app.prefs.region = "FR"; assertNull(Phonebook(app).nameIndex()["+14155550000"]); app.prefs.region = "" // another home country starts over
+        file.writeText("junk\u0000\n\t"); assertEquals("Maya Okafor", Phonebook(app).nameIndex()[FRIEND])
+        FakePhone.contacts = FakePhone.contacts + ("Odd" to "\n+1 415 555 2672"); assertEquals("Odd", Phonebook(app).nameIndex()["+14155552672"]); assertEquals("Odd", Phonebook(app).nameIndex()["+14155552672"])
+    }
+    @Test fun `a country guessed before the SIM is ready is soon replaced`() {
+        val tm = shadowOf(app.getSystemService(TelephonyManager::class.java))
+        fun later(ms: Long) = org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(ms))
+        later(61_000); tm.setSimCountryIso(""); tm.setNetworkCountryIso(""); assertEquals("US", app.homeRegion())
+        tm.setSimCountryIso("fr"); later(2_001); assertEquals("FR", app.homeRegion())
+        tm.setSimCountryIso("de"); later(30_000); assertEquals("FR", app.homeRegion()); later(31_000); assertEquals("DE", app.homeRegion())
+    }
+    @Test fun `what was worked out about callers survives a restart`() {
+        for (n in listOf(SPAMMER, STRANGER, "+442079460123")) app.db.recordSeen(n, System.currentTimeMillis(), Verdict(Action.ALLOW, Risk.UNKNOWN, ""))
+        fun row() = loadCalls(app).first { it.caller.key == "+442079460123" }.caller
+        val before = row(); assertTrue(before.place.contains("London"))
+        val file = File(app.cacheDir, "callers"); val kept = file.readText(); assertTrue(kept, "London" in kept); file.writeText(kept.replace("London", "Paddington"))
+        app.prefs.region = "FR"; assertTrue(row().place.contains("London")) // another home country starts over
+        file.writeText(kept.replace("London", "Paddington")); app.prefs.region = ""; val after = row()
+        assertTrue(after.place.contains("Paddington")); assertEquals(before.number, after.number); assertEquals(before.verdict, after.verdict)
+        file.writeText("junk"); app.prefs.region = "GB"; assertTrue(row().place.contains("London"))
+    }
+    @Test fun `a call that may ring is let through before history is read`() {
+        val heard = mutableListOf<Action>()
+        app.directory.screen(STRANGER, false) { heard += it; assertEquals(0, app.db.seen().size) }; app.directory.screen(SPAMMER, false) { heard += it }
+        assertEquals(listOf(Action.ALLOW, Action.BLOCK), heard)
+        // Something that history excuses is still excused.
+        app.prefs.policy = Policy(contactsOnly = true); app.directory.recordOutgoing("+12125550199"); FakePhone.calls = FakePhone.calls + FakePhone.call("+12125550199", Calls.OUTGOING_TYPE, 60, 5)
+        assertEquals(Action.ALLOW, app.directory.screen("+12125550199", false).verdict.action); assertEquals(Action.BLOCK, app.directory.screen("+12125550198", false).verdict.action)
+    }
+    @Test fun `lists and single look-ups agree`() {
+        app.directory.mark(STRANGER, Mark.BLOCKED); val known = app.directory.known()
+        for (n in listOf(FRIEND, STRANGER, SPAMMER, "+442079460123", "MYBANK", null, "911")) assertEquals(app.directory.identify(n), app.directory.identify(n, known))
+        assertEquals("", app.directory.identify(FRIEND, known, placeAnyway = false).place); assertTrue(app.directory.identify("+442079460123", known, placeAnyway = false).place.contains("London"))
+    }
     @Test fun `data from version 1 is kept and old history goes`() {
         app.db.close(); app.deleteDatabase("latch.db")
         app.openOrCreateDatabase("latch.db", 0, null).use { d ->
@@ -294,6 +334,13 @@ abstract class ScreenBase {
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); ui.runOnUiThread { v.draw(Canvas(b)) }
         File("build/shots").apply { mkdirs() }; File("build/shots/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+    /** Menus are windows of their own, so draw every window. */
+    protected fun shotScreen(name: String) {
+        repeat(6) { ui.waitForIdle(); java.lang.Thread.sleep(40) }
+        val b = Bitmap.createBitmap(ui.activity.window.decorView.width, ui.activity.window.decorView.height, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        ui.runOnUiThread { android.view.inspector.WindowInspector.getGlobalWindowViews().forEach { v -> val at = IntArray(2); v.getLocationOnScreen(at); c.save(); c.translate(at[0].toFloat(), at[1].toFloat()); v.draw(c); c.restore() } }
+        File("build/shots").apply { mkdirs() }; File("build/shots/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
     protected fun wait(text: String) = ui.waitUntil(8000) { ui.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     protected fun start(theme: Int = 1, route: String = "calls") = ui.setContent { val t = app.changes; LatchTheme(theme) { t.hashCode(); Root(null, {}, { _, _ -> }, route) } }
 
@@ -309,6 +356,20 @@ class ScreenTest : ScreenBase() {
         ui.onNodeWithText("Block this number").performClick(); wait("Unblock"); assertEquals(Mark.BLOCKED, app.db.person(STRANGER)!!.mark)
         ui.onNodeWithText("Add a name or note").performClick(); wait("Name and note"); shot("edit"); ui.onNodeWithText("Name").performTextInput("Garage"); ui.onNodeWithText("Save").performClick(); wait("Garage")
         ui.onNodeWithContentDescription("Back").performClick(); wait("Garage")
+    }
+    @Test fun `holding a call offers actions`() {
+        start(); wait("Maya Okafor"); ui.onNodeWithText("(650) 253-0000", substring = true).performTouchInput { longClick() }; wait("Copy number"); shotScreen("quick")
+        ui.onNodeWithText("Block this number").performClick(); ui.waitUntil(8000) { app.db.person(STRANGER)?.mark == Mark.BLOCKED }; ui.waitForIdle(); assertTrue(ui.onAllNodesWithText("Copy number").fetchSemanticsNodes().isEmpty())
+    }
+    @Test fun `shortcuts open only their own pages`() {
+        val at = mutableStateOf<Intent?>(Intent().putExtra("open", "settings")); ui.setContent { LatchTheme(1) { Root(at.value, { at.value = null }, { _, _ -> }) } }
+        wait("Maya Okafor"); assertTrue(ui.onAllNodesWithText("Permissions").fetchSemanticsNodes().isEmpty())
+        at.value = Intent().putExtra("open", "keypad"); wait("Who is it?"); at.value = Intent().putExtra("open", "check"); wait("message")
+    }
+    @Test fun `shortcut icons draw`() {
+        val b = Bitmap.createBitmap(330, 110, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        listOf(R.drawable.ic_sc_keypad, R.drawable.ic_sc_check, R.drawable.ic_sc_protection).forEachIndexed { i, id -> app.getDrawable(id)!!.apply { setBounds(5 + i * 110, 5, 105 + i * 110, 105); draw(c) } }
+        assertNotEquals(0, b.getPixel(55, 10)); File("build/shots").mkdirs(); File("build/shots/shortcuts.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     @Test fun `search finds and looks up`() {
         start(); wait("Maya Okafor"); ui.onNode(hasSetTextAction()).performTextInput("theo"); wait("Theo Lindqvist")

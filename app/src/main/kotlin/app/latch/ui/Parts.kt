@@ -6,6 +6,7 @@ import android.text.format.DateUtils
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.latch.data.Caller
+import app.latch.engine.Mark
 import app.latch.engine.Risk
 import app.latch.latch
 import kotlinx.coroutines.Dispatchers
@@ -44,9 +46,9 @@ import kotlinx.coroutines.withContext
 
 /** Loads off the main thread and reloads whenever stored data changes. Null while loading for the first time. */
 @Composable
-fun <T> load(vararg keys: Any?, block: suspend () -> T): State<T?> {
+fun <T> load(vararg keys: Any?, start: T? = null, block: suspend () -> T): State<T?> {
     val tick by LocalContext.current.latch.changes.collectAsState()
-    return produceState<T?>(null, tick, *keys) { value = withContext(Dispatchers.IO) { block() } }
+    return produceState(start, tick, *keys) { value = withContext(Dispatchers.IO) { block() } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,8 +78,10 @@ fun Avatar(title: String, risk: Risk, size: Dp = 44.dp) {
 }
 
 @Composable
-fun CallerRow(caller: Caller, detail: String, trailing: String = "", alert: Boolean = false, count: Int = 1, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+fun CallerRow(caller: Caller, detail: String, trailing: String = "", alert: Boolean = false, count: Int = 1, quick: Boolean = false, onClick: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val press = if (quick && caller.number != null) Modifier.combinedClickable(onLongClickLabel = "Show actions", onLongClick = { open = true }, onClick = onClick) else Modifier.clickable(onClick = onClick)
+    Row(Modifier.fillMaxWidth().then(press).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Avatar(caller.title, caller.risk)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -86,6 +90,25 @@ fun CallerRow(caller: Caller, detail: String, trailing: String = "", alert: Bool
             if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = if (alert) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (trailing.isNotEmpty()) Text(trailing, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodySmall.digits, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    // After the row, so the menu opens below it and the number stays readable.
+    if (open) QuickActions(caller) { open = false }
+}
+
+/** Holding a call offers what people most often do with it, without opening its page. */
+@Composable
+private fun QuickActions(caller: Caller, close: () -> Unit) {
+    val context = LocalContext.current; val key = caller.key
+    // Anchored to the row through a box of no height, so the list doesn't move.
+    Box(Modifier.padding(start = 72.dp)) {
+        DropdownMenu(true, close) {
+            fun act(what: () -> Unit): () -> Unit = { close(); what() }
+            DropdownMenuItem({ Text("Call") }, act { context.call(key) })
+            DropdownMenuItem({ Text("Message") }, act { context.message(key) })
+            DropdownMenuItem({ Text("Copy number") }, act { context.copy(key) })
+            if (caller.person?.mark == Mark.BLOCKED) DropdownMenuItem({ Text("Unblock") }, act { context.latch.directory.mark(key, Mark.NONE) })
+            else DropdownMenuItem({ Text("Block this number", color = MaterialTheme.colorScheme.error) }, act { context.latch.directory.mark(key, Mark.BLOCKED); context.toast("Blocked ${caller.pretty}") })
+        }
     }
 }
 
@@ -113,6 +136,13 @@ fun LinkRow(title: String, about: String = "", danger: Boolean = false, onClick:
         }
         if (!danger) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Appears only when loading takes a moment. Stands still on purpose: an animation would slow down the loading on a weak phone. */
+@Composable
+fun Loading(text: String) {
+    val late by produceState(false) { kotlinx.coroutines.delay(400); value = true }
+    if (late) Text(text, Modifier.padding(horizontal = 16.dp, vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

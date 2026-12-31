@@ -18,8 +18,8 @@ android {
         applicationId = "app.latch"
         minSdk = 29 // call screening for ordinary apps starts with Android 10
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
     // Play Protect can refuse apps from outside the Play Store that ask for a lot, so there are builds that ask for less.
     flavorDimensions += "access"
